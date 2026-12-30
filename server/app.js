@@ -1,16 +1,16 @@
 import http from 'node:http';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { scanLibrary } from './library.js';
 import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
+import { ROOT } from './paths.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PDFJS_DIR = path.join(ROOT, 'node_modules', 'pdfjs-dist');
 
@@ -28,6 +28,18 @@ const MAX_PLAYERS = 30;
 
 const send = (ws, message) => { if (ws?.readyState === 1) ws.send(JSON.stringify(message)); };
 
+function readVersion() {
+  try {
+    const { sha, date } = JSON.parse(readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
+    return `${date?.slice(0, 10) ?? ''} ${sha.slice(0, 7)}`.trim();
+  } catch { return null; }
+}
+
+function openFolder(dir) {
+  const command = { win32: 'explorer.exe', darwin: 'open' }[process.platform];
+  if (command) spawn(command, [dir], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+}
+
 function loadToken(dataDir) {
   const file = path.join(dataDir, 'gm-token.txt');
   try {
@@ -40,8 +52,9 @@ function loadToken(dataDir) {
   return token;
 }
 
-export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.join(ROOT, 'data') } = {}) {
+export function createApp({ mediaDir, dataDir }) {
   const gmToken = loadToken(dataDir);
+  const version = readVersion();
   const notes = openNotes(mediaDir);
   const clients = new Set(); // { ws, role, player? }
   const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
@@ -148,7 +161,7 @@ export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.
       const svg = (text) => QRCode.toString(text, { type: 'svg', margin: 2 });
       return { name, address, playerUrl: `${base}/`, playerQr: await svg(`${base}/`), gmQr: await svg(`${base}/gm?k=${gmToken}`) };
     }));
-    return { addresses, mediaDir };
+    return { addresses, mediaDir, version };
   }
 
   async function handle(req, res) {
@@ -256,6 +269,7 @@ export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.
         playback = m.state;
         return broadcast();
       }
+      if (m.t === 'openFolder') return openFolder(mediaDir);
       if (m.t === 'ack') {
         const origin = pending.get(m.id);
         pending.delete(m.id);

@@ -31,7 +31,7 @@ export class Viewer {
     this.pages = [];
     this.current = null;
     this.onPage('');
-    if (!file) return this.message('請把手冊（PDF 或 TXT）放進筆電的 media/manual 資料夾');
+    if (!file) return this.message('請把手冊（PDF 或 TXT）放進筆電素材資料夾的 manual');
     this.message('載入中…');
     const url = `/media/manual/${encodeURIComponent(file)}`;
     try {

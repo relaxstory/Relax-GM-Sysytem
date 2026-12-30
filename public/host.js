@@ -77,12 +77,14 @@ async function refresh() {
       $('address').replaceChildren(...info.addresses.map((a) => el('option', { value: a.address, textContent: `${a.address}（${a.name}）` })));
       if (info.addresses.some((a) => a.address === chosen)) $('address').value = chosen;
       $('media-dir').textContent = info.mediaDir;
+      $('version').textContent = info.version ?? '尚未記錄，執行一次 update.bat 後會顯示';
       renderQr();
     }
   } catch { /* 伺服器離線時由連線狀態提示 */ }
 }
 
 $('start').onclick = () => player.start();
+$('open-folder').onclick = () => connection.send({ t: 'openFolder' });
 $('address').onchange = renderQr;
 $('toggle-gm').onclick = () => { showGmQr = !showGmQr; renderQr(); };
 refresh();

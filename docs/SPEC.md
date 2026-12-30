@@ -38,7 +38,8 @@
 - 伺服器：Node.js，以 WebSocket 即時同步。
 - 介面：原生 HTML／CSS／JavaScript，不需編譯步驟，方便在筆電上直接執行；PDF 以 PDF.js 顯示。畫面變複雜時再評估導入 React。
 - 音樂：筆電瀏覽器的 Web Audio。
-- 儲存：筆電資料夾內的檔案。
+- 儲存：使用者資料夾下的 `RelaxGM`，與程式分開，更新或重裝不影響素材。
+- 發布：程式放在公開的 GitHub repo，各 GM 以 `update.bat` 手動更新，不自動更新；劇本素材不得放入 repo。
 - 第一版以安裝 Node.js 後雙擊啟動檔（`.bat`）的方式執行，穩定後再評估打包成免安裝版本。
 
 ## 3. 功能

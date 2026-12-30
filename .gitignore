@@ -1,5 +1,5 @@
 node_modules/
+media/
 data/
-media/*/*
-!media/*/.gitkeep
-media/notes.json*
+.update/
+version.json
