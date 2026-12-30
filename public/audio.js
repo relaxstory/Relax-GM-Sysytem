@@ -9,7 +9,9 @@ export class Player {
     this.volume = { bgm: 0.7, sfx: 0.9 };
     this.current = null; // { file, audio, gain, paused }
     this.fading = new Set(); // 淡出中的舊曲目
-    this.effects = new Set();
+    this.effects = new Map(); // 播放中的音效 → 檔名
+    this.tracks = []; // BGM 清單，供上一首／下一首使用
+    this.last = null; // 停止後仍記得位置
     this.buffers = new Map();
   }
 
@@ -19,6 +21,7 @@ export class Player {
       file: this.current?.file ?? null,
       paused: this.current?.paused ?? false,
       volume: this.volume,
+      effects: [...new Set(this.effects.values())],
     };
   }
 
@@ -42,10 +45,13 @@ export class Player {
     if (!this.state.started) throw new Error('請先在筆電上按「開場」');
     switch (action) {
       case 'play': await this.play(file); break;
+      case 'prev': await this.step(-1); break;
+      case 'next': await this.step(1); break;
       case 'pause': this.pause(); break;
       case 'resume': await this.resume(); break;
       case 'stop': this.fadeOut(FADE); break;
       case 'sfx': await this.effect(file); break;
+      case 'stopSfx': this.stopEffects(); break;
       case 'stopAll': this.stopAll(); break;
       case 'volume': this.setVolume(bus, value); break;
       default: throw new Error('不支援的指令');
@@ -60,7 +66,17 @@ export class Player {
     gain.gain.linearRampToValueAtTime(to, now + seconds);
   }
 
+  /** 依清單順序切換，到頭尾時循環。 */
+  async step(direction) {
+    const count = this.tracks.length;
+    if (!count) throw new Error('沒有可播放的 BGM');
+    const index = this.tracks.indexOf(this.last);
+    const next = index < 0 ? (direction > 0 ? 0 : count - 1) : (index + direction + count) % count;
+    await this.play(this.tracks[next]);
+  }
+
   async play(file) {
+    this.last = file;
     const audio = new Audio(url('bgm', file));
     audio.loop = true;
     const gain = this.ctx.createGain();
@@ -122,21 +138,25 @@ export class Player {
   async effect(file) {
     const generation = this.generation;
     const buffer = await this.loadEffect(file).catch(() => { throw new Error(`無法播放：${file}`); });
-    if (generation !== this.generation) return; // 載入期間按了全部停止
+    if (generation !== this.generation) return; // 載入期間按了停止
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.bus.sfx);
-    source.onended = () => this.effects.delete(source);
-    this.effects.add(source);
+    source.onended = () => { if (this.effects.delete(source)) this.onChange(); };
+    this.effects.set(source, file);
     source.start();
   }
 
-  stopAll() {
+  stopEffects() {
     this.generation = (this.generation ?? 0) + 1;
+    for (const source of this.effects.keys()) source.stop();
+    this.effects.clear();
+  }
+
+  stopAll() {
+    this.stopEffects();
     for (const track of [...this.fading]) this.dispose(track);
     this.fadeOut(0.1);
-    for (const source of this.effects) source.stop();
-    this.effects.clear();
   }
 
   setVolume(bus, value) {

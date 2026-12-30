@@ -14,9 +14,10 @@ header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding
 .hint { color: var(--dim); font-size: 14px; } .status.warn, .feedback.warn, .now.warn { color: var(--warn); }
 .notice { background: #5a4213; padding: 10px 14px; text-align: center; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.now { flex: 1 1 100%; font-weight: 600; } .transport { display: flex; flex-wrap: wrap; gap: 8px; } .transport button { flex: 1; padding: 6px; white-space: nowrap; }
+.now { grid-column: 1 / -1; overflow-wrap: anywhere; font-weight: 600; } .transport { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--panel); padding-bottom: 8px; } .transport button { padding: 6px 2px; white-space: nowrap; font-size: 15px; }
 .volume { display: flex; align-items: center; gap: 10px; font-size: 14px; white-space: nowrap; } .volume input { flex: 1; min-width: 0; padding: 0; accent-color: #58b98d; }
-.tracks { display: grid; gap: 6px; } .tracks button { text-align: left; overflow-wrap: anywhere; }
+.tracks { display: grid; gap: 6px; } .track { display: flex; gap: 6px; } .track button:first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; } .track small { display: block; color: #ffd48a; } .track .edit { font-size: 13px; padding: 6px 8px; color: var(--dim); white-space: nowrap; }
+dialog { color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(420px, 90vw); } dialog::backdrop { background: #000a; } dialog p { margin-top: 0; } dialog input { width: 100%; margin-bottom: 14px; } dialog .row button { flex: 1; }
 .pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; } .pads button { min-height: 64px; overflow-wrap: anywhere; padding: 6px; }
 .pads .hint { grid-column: 1 / -1; }
 .roster { list-style: none; margin: 8px 0 0; padding: 0; } .roster li { display: flex; align-items: center; gap: 8px; margin-top: 6px; }

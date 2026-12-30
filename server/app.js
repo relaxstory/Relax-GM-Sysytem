@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { scanLibrary } from './library.js';
+import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +42,7 @@ function loadToken(dataDir) {
 
 export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.join(ROOT, 'data') } = {}) {
   const gmToken = loadToken(dataDir);
+  const notes = openNotes(mediaDir);
   const clients = new Set(); // { ws, role, player? }
   const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
   const pending = new Map(); // 轉送中的指令 id → { ws, clientId }
@@ -68,7 +70,7 @@ export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.
   function gmState() {
     const list = [...players.values()].map((p) => ({ id: p.publicId, name: p.name, done: p.done, online: connected(p.publicId) }));
     return {
-      t: 'state', round, players: list, library, playback, hostOnline: !!host,
+      t: 'state', round, players: list, library, notes: notes.all(), playback, hostOnline: !!host,
       devices: {
         gm: [...clients].filter((c) => c.role === 'gm').length,
         player: [...clients].filter((c) => c.role === 'player').length,
@@ -270,6 +272,18 @@ export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.
       pending.set(id, { ws: client.ws, clientId: m.id });
       setTimeout(() => pending.delete(id), 10000).unref();
       return send(host.ws, { t: 'cmd', id, action: m.action, file: m.file, bus: m.bus, value: m.value });
+    }
+    if (m.t === 'note') {
+      const reply = (ok, error) => send(client.ws, { t: 'ack', id: m.id, ok, error });
+      if (!library.bgm.includes(m.file)) return reply(false, '找不到這首音樂');
+      try {
+        notes.set(m.file, m.text);
+      } catch (error) {
+        console.error(error);
+        return reply(false, '註記無法寫入檔案');
+      }
+      reply(true);
+      return broadcast();
     }
     if (m.t === 'nextRound') {
       round += 1;

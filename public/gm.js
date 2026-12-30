@@ -26,12 +26,16 @@ const connection = connect('gm', {
   },
 });
 
-async function run(action, extra) {
-  const result = await connection.command(action, extra);
-  $('notice').textContent = result.ok ? `筆電已執行，來回 ${result.ms} ms` : `失敗：${result.error}`;
+function report(result, success) {
+  $('notice').textContent = result.ok ? success : `失敗：${result.error}`;
   $('notice').classList.toggle('warn', !result.ok);
 }
-const renderControls = createControls($('controls'), run);
+async function run(action, extra) {
+  const result = await connection.request('cmd', { action, ...extra });
+  report(result, `筆電已執行，來回 ${result.ms} ms`);
+}
+const saveNote = async (file, text) => report(await connection.request('note', { file, text }), '註記已儲存');
+const renderControls = createControls($('controls'), run, saveNote);
 const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 
 function openManual() {

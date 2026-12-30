@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.js';
+import { openNotes } from '../server/notes.js';
 import { listAddresses } from '../server/network.js';
 
 let dir, app, port;
@@ -119,6 +120,25 @@ test('遙控指令送到筆電並回報結果；逾時或主機離線則失敗',
   await host.until((m) => m.t === 'replaced');
   second.ws.close();
   gm.ws.close();
+});
+
+test('音樂註記：GM 可編輯並存檔，玩家不能改也看不到', async () => {
+  const file = '01 開場 100%.mp3';
+  const gm = open('gm', gmCookie());
+  const player = open('player');
+  await Promise.all([gm.ready, player.ready]);
+  player.send({ t: 'note', id: 1, file, text: '玩家亂改' });
+  gm.send({ t: 'note', id: 2, file: '不存在.mp3', text: 'x' });
+  assert.equal((await gm.until((m) => m.t === 'ack')).ok, false);
+  gm.send({ t: 'note', id: 3, file, text: '  第一幕  ' });
+  assert.equal((await gm.until((m) => m.t === 'ack')).ok, true);
+  assert.deepEqual((await gm.until((m) => m.t === 'state')).notes, { [file]: '第一幕' });
+  assert.deepEqual(openNotes(path.join(dir, 'media')).all(), { [file]: '第一幕' });
+  assert.equal(JSON.stringify(player.messages).includes('第一幕'), false);
+  gm.send({ t: 'note', id: 4, file, text: '' });
+  assert.deepEqual((await gm.until((m) => m.t === 'state' && !m.notes[file])).notes, {});
+  gm.ws.close();
+  player.ws.close();
 });
 
 test('玩家回報、重連保留狀態、重置，且只收到人數', async () => {

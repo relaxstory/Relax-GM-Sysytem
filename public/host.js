@@ -22,7 +22,11 @@ function notify(text, sticky = false) {
 
 // 筆電自己的操作直接播放，不經過網路
 const run = (action, extra) => player.run({ action, ...extra }).catch((e) => notify(e.message));
-const renderControls = createControls($('controls'), run);
+const saveNote = async (file, text) => {
+  const result = await connection.request('note', { file, text });
+  if (!result.ok) notify(result.error);
+};
+const renderControls = createControls($('controls'), run, saveNote);
 const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 
 connection = connect('host', {
@@ -32,6 +36,7 @@ connection = connect('host', {
   async onMessage(m) {
     if (m.t === 'hello') connection.send({ t: 'playback', state: player.state });
     else if (m.t === 'state') {
+      player.tracks = m.library.bgm;
       renderControls(m);
       renderRoster(m);
       $('devices').textContent = `已連線：GM 裝置 ${m.devices.gm}，玩家 ${m.devices.player}`;

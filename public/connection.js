@@ -62,14 +62,14 @@ export function connect(role, { onMessage, onStatus }) {
 
   return {
     send,
-    /** 送出播放指令，回傳 { ok, error, ms }。斷線時直接失敗，不排隊補送。 */
-    command(action, extra = {}) {
+    /** 送出要求並等待結果 { ok, error, ms }。斷線時直接失敗，不排隊補送。 */
+    request(type, extra = {}) {
       const id = nextCommand++;
       const started = performance.now();
       return new Promise((resolve) => {
         const timer = setTimeout(() => { waiting.delete(id); resolve({ ok: false, error: '筆電沒有回應' }); }, 3000);
         waiting.set(id, (m) => { clearTimeout(timer); resolve({ ...m, ms: Math.round(performance.now() - started) }); });
-        if (!send({ t: 'cmd', id, action, ...extra, sentAt: Date.now() + offset })) {
+        if (!send({ t: type, id, ...extra, sentAt: Date.now() + offset })) {
           clearTimeout(timer);
           waiting.delete(id);
           resolve({ ok: false, error: '尚未連線' });
@@ -84,6 +84,27 @@ export function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
+}
+
+/**
+ * 頁內對話框。不用 confirm/prompt，因為它們會凍結頁面，
+ * 筆電上開著時會卡住遙控指令。取消時回傳 null。
+ */
+export function ask(title, { value, maxLength, ok = '確定' } = {}) {
+  return new Promise((resolve) => {
+    const input = value === undefined ? null : el('input', { value, maxLength, autocomplete: 'off', enterKeyHint: 'done' });
+    const dialog = el('dialog', {}, el('form', { method: 'dialog' },
+      el('p', { textContent: title }), ...(input ? [input] : []),
+      el('div', { className: 'row' },
+        el('button', { type: 'button', textContent: '取消', onclick: () => dialog.close() }),
+        el('button', { className: 'active', value: 'ok', textContent: ok }))));
+    dialog.onclose = () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'ok' ? input?.value ?? '' : null);
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }
 
 export const stem = (file) => file.replace(/\.[^.]+$/, '');
