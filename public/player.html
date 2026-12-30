@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>玩家</title>
+<link rel="stylesheet" href="/static/style.css">
+<body class="player">
+<div id="offline" class="notice" hidden>連線中斷，請確認手機仍連著帶場用的 Wi-Fi</div>
+<form id="join" hidden>
+  <h1>加入遊戲</h1>
+  <input id="name" maxlength="12" placeholder="角色或暱稱" autocomplete="off" required>
+  <button class="big">加入</button>
+</form>
+<main id="game" hidden>
+  <p><span id="me"></span>　第 <span id="round"></span> 輪閱讀</p>
+  <button id="done" class="big"></button>
+  <p id="count"></p>
+  <button id="undo">還沒讀完，取消回報</button>
+</main>
+<script type="module" src="/static/player.js"></script>
+</body>
+</html>

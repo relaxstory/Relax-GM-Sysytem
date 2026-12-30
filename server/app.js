@@ -1,0 +1,330 @@
+import http from 'node:http';
+import path from 'node:path';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
+import { WebSocketServer } from 'ws';
+import { scanLibrary } from './library.js';
+import { listAddresses } from './network.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const PDFJS_DIR = path.join(ROOT, 'node_modules', 'pdfjs-dist');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+};
+
+const COMMAND_MAX_AGE_MS = 3000; // 超過就丟棄，避免斷線重連後音樂突然播放
+const HEARTBEAT_MS = 5000;
+const MAX_PLAYERS = 30;
+
+const send = (ws, message) => { if (ws?.readyState === 1) ws.send(JSON.stringify(message)); };
+
+function loadToken(dataDir) {
+  const file = path.join(dataDir, 'gm-token.txt');
+  try {
+    const saved = readFileSync(file, 'utf8').trim();
+    if (/^[0-9a-f]{32}$/.test(saved)) return saved;
+  } catch { /* 第一次啟動 */ }
+  const token = randomBytes(16).toString('hex');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(file, token);
+  return token;
+}
+
+export function createApp({ mediaDir = path.join(ROOT, 'media'), dataDir = path.join(ROOT, 'data') } = {}) {
+  const gmToken = loadToken(dataDir);
+  const clients = new Set(); // { ws, role, player? }
+  const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
+  const pending = new Map(); // 轉送中的指令 id → { ws, clientId }
+  let library = { bgm: [], sfx: [], manual: [] };
+  let playback = null;
+  let host = null; // 唯一負責發出聲音的播放頁面
+  let round = 1;
+  let nextId = 1;
+
+  // ---------- 權限 ----------
+  // 本機頁面同時檢查來源位址與 Host，避免惡意網站以 DNS rebinding 冒充本機。
+  const isLocal = (req) =>
+    /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress ?? '') &&
+    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
+
+  const isToken = (value) =>
+    typeof value === 'string' && value.length === gmToken.length &&
+    timingSafeEqual(Buffer.from(value.padEnd(32).slice(0, 32), 'latin1'), Buffer.from(gmToken));
+
+  const isGm = (req) => isLocal(req) || isToken(/(?:^|;\s*)gm=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1]);
+
+  // ---------- 狀態廣播 ----------
+  const connected = (publicId) => [...clients].some((c) => c.role === 'player' && c.player?.publicId === publicId);
+
+  function gmState() {
+    const list = [...players.values()].map((p) => ({ id: p.publicId, name: p.name, done: p.done, online: connected(p.publicId) }));
+    return {
+      t: 'state', round, players: list, library, playback, hostOnline: !!host,
+      devices: {
+        gm: [...clients].filter((c) => c.role === 'gm').length,
+        player: [...clients].filter((c) => c.role === 'player').length,
+      },
+    };
+  }
+
+  function broadcast() {
+    const full = gmState();
+    const done = full.players.filter((p) => p.done).length;
+    for (const c of clients) {
+      if (c.role !== 'player') send(c.ws, full);
+      // 玩家只會收到人數，不會收到名單或任何手冊、音樂資訊
+      else send(c.ws, { t: 'player', joined: !!c.player, name: c.player?.name, done: !!c.player?.done, count: done, total: players.size, round });
+    }
+  }
+
+  async function rescan() {
+    const latest = await scanLibrary(mediaDir);
+    if (JSON.stringify(latest) !== JSON.stringify(library)) {
+      library = latest;
+      broadcast();
+    }
+  }
+
+  // ---------- HTTP ----------
+  async function sendFile(req, res, file, headers = {}) {
+    const info = await stat(file).catch(() => null);
+    if (!info?.isFile()) return sendText(res, 404, '找不到檔案');
+    const base = {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...headers,
+    };
+    let start = 0;
+    let end = info.size - 1;
+    let status = 200;
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range && (range[1] || range[2])) {
+      if (range[1]) {
+        start = Number(range[1]);
+        if (range[2]) end = Math.min(end, Number(range[2]));
+      } else {
+        start = Math.max(0, info.size - Number(range[2]));
+      }
+      if (start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${info.size}` });
+        return res.end();
+      }
+      status = 206;
+      base['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
+    }
+    res.writeHead(status, { ...base, 'Content-Length': info.size ? end - start + 1 : 0 });
+    if (req.method === 'HEAD' || !info.size) return res.end();
+    const stream = createReadStream(file, { start, end });
+    stream.on('error', () => res.destroy());
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  }
+
+  function sendText(res, status, text) {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+    res.end(text);
+  }
+
+  function sendWithin(req, res, baseDir, relative) {
+    const file = path.resolve(baseDir, relative);
+    if (!file.startsWith(baseDir + path.sep)) return sendText(res, 404, '找不到檔案');
+    return sendFile(req, res, file);
+  }
+
+  async function hostInfo() {
+    const port = server.address().port;
+    const addresses = await Promise.all(listAddresses().map(async ({ name, address }) => {
+      const base = `http://${address}:${port}`;
+      const svg = (text) => QRCode.toString(text, { type: 'svg', margin: 2 });
+      return { name, address, playerUrl: `${base}/`, playerQr: await svg(`${base}/`), gmQr: await svg(`${base}/gm?k=${gmToken}`) };
+    }));
+    return { addresses, mediaDir };
+  }
+
+  async function handle(req, res) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, '不支援的操作');
+    const url = new URL(req.url, 'http://x');
+    const pathname = decodeURIComponent(url.pathname);
+
+    if (pathname === '/') return sendFile(req, res, path.join(PUBLIC_DIR, 'player.html'));
+    if (pathname === '/host') {
+      if (!isLocal(req)) return sendText(res, 403, '主機畫面只能在筆電上以 http://localhost 開啟');
+      return sendFile(req, res, path.join(PUBLIC_DIR, 'host.html'));
+    }
+    if (pathname === '/api/host-info') {
+      if (!isLocal(req)) return sendText(res, 403, '沒有權限');
+      await rescan();
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(await hostInfo()));
+    }
+    if (pathname === '/gm') {
+      const key = url.searchParams.get('k');
+      if (isToken(key)) {
+        // 換成 cookie 後立即轉址，網址列不會留下配對碼
+        res.writeHead(302, { Location: '/gm', 'Cache-Control': 'no-store', 'Set-Cookie': `gm=${gmToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` });
+        return res.end();
+      }
+      if (!isGm(req)) return sendText(res, 403, '尚未配對，請重新掃描筆電上的「GM 遙控」QR Code');
+      return sendFile(req, res, path.join(PUBLIC_DIR, 'gm.html'));
+    }
+    const media = /^\/media\/(bgm|sfx|manual)\/([^/\\]+)$/.exec(pathname);
+    if (media) {
+      if (!isGm(req)) return sendText(res, 403, '沒有權限');
+      const [, kind, name] = media;
+      if (!library[kind].includes(name)) return sendText(res, 404, '找不到檔案');
+      return sendFile(req, res, path.join(mediaDir, kind, name), { 'Cache-Control': 'private, no-cache' });
+    }
+    if (pathname.startsWith('/static/')) return sendWithin(req, res, PUBLIC_DIR, pathname.slice('/static/'.length));
+    if (pathname.startsWith('/pdfjs/')) return sendWithin(req, res, PDFJS_DIR, pathname.slice('/pdfjs/'.length));
+    return sendText(res, 404, '找不到頁面');
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      if (error instanceof URIError) return sendText(res, 400, '網址格式錯誤');
+      console.error(error);
+      if (res.headersSent) res.destroy(); else sendText(res, 500, '伺服器發生錯誤');
+    });
+  });
+
+  // ---------- WebSocket ----------
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+
+  server.on('upgrade', (req, socket, head) => {
+    const reject = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    let url, originHost;
+    try {
+      url = new URL(req.url, 'http://x');
+      originHost = new URL(req.headers.origin).host;
+    } catch { return reject(); }
+    const role = url.searchParams.get('role');
+    const allowed = url.pathname === '/ws' && originHost === req.headers.host &&
+      (role === 'player' || (role === 'gm' && isGm(req)) || (role === 'host' && isLocal(req)));
+    if (!allowed) return reject();
+    wss.handleUpgrade(req, socket, head, (ws) => onConnect(ws, role));
+  });
+
+  function onConnect(ws, role) {
+    const client = { ws, role };
+    clients.add(client);
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('error', () => {});
+    if (role === 'host') {
+      if (host) {
+        send(host.ws, { t: 'replaced' });
+        host.ws.close();
+      }
+      host = client;
+      playback = null;
+    }
+    send(ws, { t: 'hello', now: Date.now() });
+    broadcast();
+
+    ws.on('message', (raw) => {
+      let message;
+      try { message = JSON.parse(raw); } catch { return; }
+      if (message && typeof message === 'object') onMessage(client, message);
+    });
+    ws.on('close', () => {
+      clients.delete(client);
+      if (host === client) {
+        host = null;
+        playback = null;
+      }
+      broadcast();
+    });
+  }
+
+  function onMessage(client, m) {
+    if (m.t === 'ping') return send(client.ws, { t: 'pong', at: m.at, now: Date.now() });
+    if (client.role === 'player') return onPlayerMessage(client, m);
+
+    if (client.role === 'host') {
+      if (client !== host) return;
+      if (m.t === 'playback') {
+        playback = m.state;
+        return broadcast();
+      }
+      if (m.t === 'ack') {
+        const origin = pending.get(m.id);
+        pending.delete(m.id);
+        if (origin) send(origin.ws, { t: 'ack', id: origin.clientId, ok: !!m.ok, error: m.error });
+        return;
+      }
+    }
+
+    if (m.t === 'cmd') {
+      const fail = (error) => send(client.ws, { t: 'ack', id: m.id, ok: false, error });
+      if (!(Math.abs(Date.now() - m.sentAt) <= COMMAND_MAX_AGE_MS)) return fail('指令逾時，已略過');
+      if (!host) return fail('筆電播放頁面未開啟');
+      const id = nextId++;
+      pending.set(id, { ws: client.ws, clientId: m.id });
+      setTimeout(() => pending.delete(id), 10000).unref();
+      return send(host.ws, { t: 'cmd', id, action: m.action, file: m.file, bus: m.bus, value: m.value });
+    }
+    if (m.t === 'nextRound') {
+      round += 1;
+      for (const p of players.values()) p.done = false;
+      return broadcast();
+    }
+    const entry = [...players].find(([, p]) => p.publicId === m.player);
+    if (!entry) return;
+    if (m.t === 'toggleDone') entry[1].done = !entry[1].done;
+    else if (m.t === 'removePlayer') {
+      players.delete(entry[0]);
+      for (const c of clients) if (c.player === entry[1]) c.player = undefined;
+    } else return;
+    broadcast();
+  }
+
+  function onPlayerMessage(client, m) {
+    if (m.t === 'join') {
+      const name = typeof m.name === 'string' ? m.name.trim().slice(0, 12) : '';
+      if (!name || typeof m.key !== 'string' || !/^[0-9a-f]{32}$/.test(m.key)) return;
+      let player = players.get(m.key);
+      if (!player) {
+        if (players.size >= MAX_PLAYERS) return;
+        player = { publicId: nextId++, name, done: false };
+        players.set(m.key, player);
+      }
+      player.name = name;
+      client.player = player;
+    } else if (m.t === 'done' && client.player) {
+      client.player.done = !!m.value;
+    } else return;
+    broadcast();
+  }
+
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) { ws.terminate(); continue; }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, HEARTBEAT_MS);
+
+  return {
+    server,
+    gmToken,
+    async listen(port) {
+      await rescan();
+      await new Promise((resolve, reject) => server.once('error', reject).listen(port, resolve));
+      return server.address().port;
+    },
+    async close() {
+      clearInterval(heartbeat);
+      for (const ws of wss.clients) ws.terminate();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}

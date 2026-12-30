@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM 主控</title>
+<link rel="stylesheet" href="/static/style.css">
+<body class="gm">
+<header>
+  <select id="manual" aria-label="手冊"></select>
+  <button id="zoom-out" aria-label="縮小">－</button>
+  <button id="zoom-in" aria-label="放大">＋</button>
+  <button id="dark">深色</button>
+  <span id="page"></span>
+  <span id="status" class="status"></span>
+</header>
+<div id="viewer"></div>
+<aside>
+  <div id="notice" class="feedback">指令延遲會顯示在這裡</div>
+  <section id="roster"></section>
+  <section id="controls"></section>
+</aside>
+<script type="module" src="/static/gm.js"></script>
+</body>
+</html>

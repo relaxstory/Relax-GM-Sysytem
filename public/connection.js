@@ -1,0 +1,89 @@
+// 三種畫面共用的連線：自動重連、偵測斷線、估算伺服器時間。
+const PING_MS = 2000;
+const STALE_MS = 6000;
+
+export function connect(role, { onMessage, onStatus }) {
+  let ws, lastSeen, offset = 0, latency = null, stopped = false, retry, nextCommand = 1;
+  const waiting = new Map();
+
+  function open() {
+    clearTimeout(retry);
+    if (stopped) return;
+    const socket = new WebSocket(`ws://${location.host}/ws?role=${role}`);
+    ws = socket;
+    lastSeen = Date.now();
+    socket.onmessage = (event) => {
+      if (socket !== ws) return;
+      lastSeen = Date.now();
+      const m = JSON.parse(event.data);
+      if (m.t === 'hello') {
+        offset = m.now - Date.now();
+        onStatus?.({ online: true, latency });
+      } else if (m.t === 'pong') {
+        latency = Date.now() - m.at;
+        offset = m.now - (m.at + latency / 2);
+        onStatus?.({ online: true, latency });
+        return;
+      } else if (m.t === 'ack') {
+        waiting.get(m.id)?.(m);
+        waiting.delete(m.id);
+        return;
+      } else if (m.t === 'replaced') {
+        stopped = true;
+      }
+      onMessage(m);
+    };
+    socket.onclose = () => { if (socket === ws) lost(); };
+  }
+
+  function lost() {
+    const old = ws;
+    ws = null;
+    old?.close();
+    onStatus?.({ online: false });
+    clearTimeout(retry);
+    if (!stopped) retry = setTimeout(open, 1000);
+  }
+
+  const ready = () => ws?.readyState === WebSocket.OPEN;
+  const send = (m) => { if (ready()) ws.send(JSON.stringify(m)); return ready(); };
+
+  setInterval(() => {
+    if (!ws) return;
+    if (Date.now() - lastSeen > STALE_MS) lost();
+    else send({ t: 'ping', at: Date.now() });
+  }, PING_MS);
+  // 手機解鎖後立刻確認連線，不等計時器
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || stopped) return;
+    if (!ready() || Date.now() - lastSeen > STALE_MS) { if (ws) lost(); open(); }
+  });
+  open();
+
+  return {
+    send,
+    /** 送出播放指令，回傳 { ok, error, ms }。斷線時直接失敗，不排隊補送。 */
+    command(action, extra = {}) {
+      const id = nextCommand++;
+      const started = performance.now();
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => { waiting.delete(id); resolve({ ok: false, error: '筆電沒有回應' }); }, 3000);
+        waiting.set(id, (m) => { clearTimeout(timer); resolve({ ...m, ms: Math.round(performance.now() - started) }); });
+        if (!send({ t: 'cmd', id, action, ...extra, sentAt: Date.now() + offset })) {
+          clearTimeout(timer);
+          waiting.delete(id);
+          resolve({ ok: false, error: '尚未連線' });
+        }
+      });
+    },
+  };
+}
+
+/** 建立元素；文字一律走 textContent，檔名或暱稱不會被當成 HTML。 */
+export function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+export const stem = (file) => file.replace(/\.[^.]+$/, '');

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM 帶場系統：筆電主機</title>
+<link rel="stylesheet" href="/static/style.css">
+<body class="host">
+<header>
+  <h1>筆電主機</h1>
+  <span id="devices"></span><span id="status" class="status"></span>
+  <a href="/gm" target="_blank">在這台看手冊</a>
+</header>
+<div id="notice" class="notice" hidden></div>
+<main>
+  <section id="opening">
+    <button id="start" class="big">開場</button>
+    <p class="hint">按下後筆電才能發出聲音。帶場期間請保持這個分頁開啟。</p>
+  </section>
+  <section id="connect">
+    <label>區網位址 <select id="address"></select></label>
+    <div class="qrs">
+      <figure><div id="gm-qr" class="qr"></div>
+        <figcaption>GM 遙控（iPad）<button id="toggle-gm"></button></figcaption></figure>
+      <figure><div id="player-qr" class="qr"></div>
+        <figcaption>玩家加入<br><code id="player-url"></code></figcaption></figure>
+    </div>
+    <p class="hint">檔案資料夾：<code id="media-dir"></code><br>放入或移除檔案後，幾秒內會自動更新。</p>
+  </section>
+  <section id="roster"></section>
+  <section id="controls"></section>
+</main>
+<script type="module" src="/static/host.js"></script>
+</body>
+</html>

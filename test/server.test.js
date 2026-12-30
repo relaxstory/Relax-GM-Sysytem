@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { WebSocket } from 'ws';
+import { createApp } from '../server/app.js';
+import { listAddresses } from '../server/network.js';
+
+let dir, app, port;
+const sockets = [];
+// 以非 localhost 的 Host 模擬區網裝置
+const LAN = 'laptop.lan';
+
+before(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'gm-'));
+  for (const kind of ['bgm', 'sfx', 'manual']) await mkdir(path.join(dir, 'media', kind), { recursive: true });
+  await writeFile(path.join(dir, 'media/bgm/01 開場 100%.mp3'), '0123456789');
+  await writeFile(path.join(dir, 'media/manual/手冊.pdf'), 'secret');
+  app = createApp({ mediaDir: path.join(dir, 'media'), dataDir: path.join(dir, 'data') });
+  port = await app.listen(0);
+});
+after(async () => {
+  for (const s of sockets) s.terminate();
+  await app.close();
+  await rm(dir, { recursive: true });
+});
+
+const get = (url, headers = {}) => new Promise((resolve, reject) => {
+  http.get({ port, host: '127.0.0.1', path: url, headers }, (res) => {
+    let body = '';
+    res.on('data', (d) => { body += d; }).on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+  }).on('error', reject);
+});
+
+function open(role, { host = LAN, cookie, origin } = {}) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=${role}`, { headers: { Host: host, Origin: origin ?? `http://${host}`, ...(cookie && { Cookie: cookie }) } });
+  sockets.push(ws);
+  const messages = [];
+  const waiters = new Set();
+  ws.on('message', (raw) => { messages.push(JSON.parse(raw)); for (const w of waiters) w(); });
+  return {
+    ws, messages,
+    send: (m) => ws.send(JSON.stringify(m)),
+    until: (match) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('等不到訊息')), 2000);
+      const check = () => {
+        const i = messages.findIndex(match);
+        if (i < 0) return;
+        clearTimeout(timer);
+        waiters.delete(check);
+        resolve(messages.splice(0, i + 1).at(-1));
+      };
+      waiters.add(check);
+      check();
+    }),
+    ready: new Promise((resolve, reject) => ws.on('open', resolve).on('error', reject)),
+  };
+}
+const gmCookie = () => ({ cookie: `gm=${app.gmToken}` });
+const localHost = () => ({ host: `localhost:${port}` });
+
+test('區網裝置未配對時，不能讀取主機、手冊或音樂', async () => {
+  const headers = { Host: LAN };
+  for (const url of ['/host', '/api/host-info', '/gm', `/media/manual/${encodeURIComponent('手冊.pdf')}`]) {
+    assert.equal((await get(url, headers)).status, 403, url);
+  }
+  assert.equal((await get('/', headers)).status, 200);
+  await assert.rejects(open('gm').ready);
+  await assert.rejects(open('host', gmCookie()).ready);
+});
+
+test('其他網站不能連進本機的播放控制', async () => {
+  await assert.rejects(open('host', { ...localHost(), origin: 'http://evil.example' }).ready);
+});
+
+test('GM 配對後可讀手冊，且支援分段讀取', async () => {
+  const pair = await get(`/gm?k=${app.gmToken}`, { Host: LAN });
+  assert.equal(pair.status, 302);
+  assert.equal(pair.headers.location, '/gm');
+  const Cookie = pair.headers['set-cookie'][0].split(';')[0];
+  assert.equal((await get(`/media/manual/${encodeURIComponent('手冊.pdf')}`, { Host: LAN, Cookie })).body, 'secret');
+  const music = `/media/bgm/${encodeURIComponent('01 開場 100%.mp3')}`;
+  const part = await get(music, { Host: LAN, Cookie, Range: 'bytes=2-4' });
+  assert.deepEqual([part.status, part.body, part.headers['content-range']], [206, '234', 'bytes 2-4/10']);
+  assert.equal((await get(music, { Host: LAN, Cookie, Range: 'bytes=-3' })).body, '789');
+  assert.equal((await get(music, { Host: LAN, Cookie, Range: 'bytes=99-' })).status, 416);
+});
+
+test('無法讀取資料夾以外的檔案', async () => {
+  for (const url of ['/static/..%2fpackage.json', '/static/..%5cpackage.json', '/pdfjs/..%2fws%2fpackage.json', '/media/bgm/..%2f..%2fdata%2fgm-token.txt']) {
+    assert.equal((await get(url, { Host: `localhost:${port}` })).status, 404, url);
+  }
+  assert.equal((await get('/%E0%A4%A')).status, 400);
+});
+
+test('遙控指令送到筆電並回報結果；逾時或主機離線則失敗', async () => {
+  const gm = open('gm', gmCookie());
+  await gm.ready;
+  gm.send({ t: 'cmd', id: 1, action: 'stopAll', sentAt: Date.now() });
+  assert.equal((await gm.until((m) => m.t === 'ack')).ok, false);
+
+  const host = open('host', localHost());
+  await host.ready;
+  gm.send({ t: 'cmd', id: 2, action: 'play', file: 'a.mp3', sentAt: Date.now() });
+  const cmd = await host.until((m) => m.t === 'cmd');
+  assert.deepEqual([cmd.action, cmd.file], ['play', 'a.mp3']);
+  host.send({ t: 'ack', id: cmd.id, ok: true });
+  const ack = await gm.until((m) => m.t === 'ack');
+  assert.deepEqual([ack.id, ack.ok], [2, true]);
+
+  gm.send({ t: 'cmd', id: 3, action: 'play', file: 'late.mp3', sentAt: Date.now() - 10000 });
+  assert.match((await gm.until((m) => m.t === 'ack')).error, /逾時/);
+  assert.equal(host.messages.some((m) => m.file === 'late.mp3'), false);
+
+  const second = open('host', localHost());
+  await second.ready;
+  await host.until((m) => m.t === 'replaced');
+  second.ws.close();
+  gm.ws.close();
+});
+
+test('玩家回報、重連保留狀態、重置，且只收到人數', async () => {
+  const gm = open('gm', gmCookie());
+  const player = open('player');
+  await Promise.all([gm.ready, player.ready]);
+  const key = 'a'.repeat(32);
+  player.send({ t: 'nextRound' }); // 玩家不能操作 GM 功能
+  player.send({ t: 'cmd', id: 1, action: 'stopAll', sentAt: Date.now() });
+  player.send({ t: 'join', key, name: '小明' });
+  player.send({ t: 'done', value: true });
+  const mine = await player.until((m) => m.t === 'player' && m.done);
+  assert.deepEqual(mine, { t: 'player', joined: true, name: '小明', done: true, count: 1, total: 1, round: 1 });
+
+  player.ws.close();
+  await gm.until((m) => m.t === 'state' && m.players[0]?.done && !m.players[0].online);
+  const again = open('player');
+  await again.ready;
+  again.send({ t: 'join', key, name: '小明' });
+  assert.equal((await again.until((m) => m.joined)).done, true);
+
+  gm.send({ t: 'nextRound' });
+  assert.equal((await again.until((m) => m.round === 2)).done, false);
+  const state = await gm.until((m) => m.t === 'state' && m.round === 2);
+  gm.send({ t: 'removePlayer', player: state.players[0].id });
+  await again.until((m) => m.t === 'player' && !m.joined);
+});
+
+test('區網位址優先選 Wi-Fi，虛擬網卡排最後', () => {
+  const ip = (address, internal = false) => [{ family: 'IPv4', address, internal }];
+  assert.deepEqual(listAddresses({
+    'vEthernet (WSL)': ip('172.20.0.1'), 乙太網路: ip('10.0.0.2'), 'Wi-Fi': ip('192.168.1.5'), lo: ip('127.0.0.1', true), x: ip('169.254.1.1'),
+  }).map((a) => a.address), ['192.168.1.5', '10.0.0.2', '172.20.0.1']);
+});
