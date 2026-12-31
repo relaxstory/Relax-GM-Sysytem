@@ -75,7 +75,8 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   const connected = (publicId) => [...clients].some((c) => c.role === 'player' && c.player?.publicId === publicId);
 
   function gmState() {
-    const list = [...players.values()].map((p) => ({ id: p.publicId, name: p.name, done: p.done, online: connected(p.publicId) }));
+    const list = [...players.values()].map((p) => ({ id: p.publicId, name: p.name, done: p.done, online: connected(p.publicId) }))
+      .sort((a, b) => a.id - b.id);
     return {
       t: 'state', round, players: list, scripts, script: settings.current, revision, library, notes: notes.all(), playback, hostOnline: !!host,
       devices: {
@@ -482,14 +483,23 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   function onPlayerMessage(client, m) {
     if (m.t === 'join') {
       const name = typeof m.name === 'string' ? m.name.trim().slice(0, 12) : '';
-      if (!name || typeof m.key !== 'string' || !/^[0-9a-f]{32}$/.test(m.key)) return;
+      if (typeof m.key !== 'string' || !/^[0-9a-f]{32}$/.test(m.key)) return;
+      const refuse = (reason) => send(client.ws, { t: 'refused', reason });
       let player = players.get(m.key);
-      if (!player) {
-        if (players.size >= MAX_PLAYERS) return;
+      const same = name && [...players].find(([key, p]) => key !== m.key && p.name === name);
+      if (same && connected(same[1].publicId)) return refuse('used');
+      if (!player && same) {
+        // QR Code 掃描器的視窗關閉後會遺失識別碼，以相同名字重新加入時接續原本的狀態
+        player = same[1];
+        players.delete(same[0]);
+        players.set(m.key, player);
+      } else if (!player) {
+        if (!name) return refuse('unknown');
+        if (players.size >= MAX_PLAYERS) return refuse('full');
         player = { publicId: nextId++, name, done: false };
         players.set(m.key, player);
       }
-      player.name = name;
+      if (name) player.name = name;
       client.player = player;
     } else if (m.t === 'done' && client.player) {
       client.player.done = !!m.value;

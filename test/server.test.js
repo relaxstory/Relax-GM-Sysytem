@@ -242,3 +242,30 @@ test('區網位址優先選 Wi-Fi，虛擬網卡排最後', () => {
     'vEthernet (WSL)': ip('172.20.0.1'), 乙太網路: ip('10.0.0.2'), 'Wi-Fi': ip('192.168.1.5'), lo: ip('127.0.0.1', true), x: ip('169.254.1.1'),
   }).map((a) => a.address), ['192.168.1.5', '10.0.0.2', '172.20.0.1']);
 });
+
+test('掃描器視窗關閉後遺失識別碼，用相同名字可以接續', async () => {
+  const gm = open('gm', gmCookie());
+  const first = open('player');
+  const second = open('player');
+  await Promise.all([gm.ready, first.ready, second.ready]);
+  const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(32));
+  first.send({ t: 'join', key: a, name: '小明' });
+  first.send({ t: 'done', value: true });
+  await first.until((m) => m.t === 'player' && m.done);
+  second.send({ t: 'join', key: b, name: '小明' }); // 還在線上時不能搶用
+  assert.equal((await second.until((m) => m.t === 'refused')).reason, 'used');
+  second.send({ t: 'join', key: c, name: '' });
+  await second.until((m) => m.reason === 'unknown');
+
+  first.ws.close();
+  await gm.until((m) => m.t === 'state' && m.players[0]?.done && !m.players[0].online);
+  second.send({ t: 'join', key: b, name: '小明' });
+  const back = await second.until((m) => m.t === 'player' && m.joined);
+  assert.deepEqual([back.done, back.total], [true, 1]);
+
+  second.ws.close();
+  const safari = open('player'); // 用 Safari 開啟同一個網址：只有識別碼，沒有名字
+  await safari.ready;
+  safari.send({ t: 'join', key: b, name: '' });
+  assert.equal((await safari.until((m) => m.joined)).name, '小明');
+});

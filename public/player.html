@@ -10,12 +10,14 @@
   <h1>加入遊戲</h1>
   <input id="name" maxlength="12" placeholder="角色或暱稱" autocomplete="off" required>
   <button class="big">加入</button>
+  <p id="join-hint" class="hint" role="status"></p>
 </form>
 <main id="game" hidden>
   <p><span id="me"></span>　第 <span id="round"></span> 輪閱讀</p>
   <button id="done" class="big"></button>
   <p id="count"></p>
   <button id="undo">還沒讀完，取消回報</button>
+  <p class="hint">不小心關掉了？重新掃 QR Code，輸入相同的名字就能接續。</p>
 </main>
 <script type="module" src="/static/player.js"></script>
 </body>
