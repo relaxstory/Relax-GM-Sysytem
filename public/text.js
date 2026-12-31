@@ -14,11 +14,18 @@ export function decodeText(buffer) {
 // 沒有加 # 的檔案，也把「第二幕 搜證」「序章」這種獨立短行當成標題
 const PLAIN_HEADING = /^(第\s*[0-9０-９一二三四五六七八九十百]+\s*[幕章回輪轮節节]|序幕|序章|尾聲|尾声|終章|终章)([\s：:、—-].{0,24})?$/;
 
+// 圖片一律放在 images 資料夾，寫成 images/平面圖.jpg 也可以
+function imageName(value) {
+  const name = value.split(/[/\\]/).pop();
+  try { return decodeURIComponent(name); } catch { return name; }
+}
+
 export function parseText(text) {
   return text.replace(/\r\n?/g, '\n').split('\n').map((raw) => {
     const line = raw.trimEnd();
     let match;
     if (!line.trim()) return { type: 'blank', text: '' };
+    if ((match = /^\s*(?:\[[圖图][：:]\s*(.+?)\s*\]|!\[[^\]]*\]\(<?(.+?)>?\))\s*$/.exec(line))) return { type: 'image', text: imageName(match[1] ?? match[2]) };
     if ((match = /^(#{1,6})\s*([^#\s].*)$/.exec(line))) return { type: 'heading', level: Math.min(3, match[1].length), text: match[2].replace(/\s+#+$/, '') };
     if (PLAIN_HEADING.test(line.trim())) return { type: 'heading', level: 1, text: line.trim() };
     if (/^\s*([-*_=])\1{2,}$/.test(line)) return { type: 'rule', text: '' };
@@ -40,13 +47,20 @@ export function parseInline(text) {
 const plain = (text) => parseInline(text).map((p) => p.text).join('');
 
 /** 一律以 textContent 建立內容，手冊裡的 HTML 只會當成文字顯示。 */
-export function renderText(text) {
+export function renderText(text, imageUrl = () => null) {
   const root = document.createElement('article');
   root.className = 'text';
   const headings = [];
   for (const block of parseText(text)) {
     const node = document.createElement(block.type === 'heading' ? `h${block.level + 1}` : block.type === 'rule' ? 'hr' : 'div');
     if (!['heading', 'rule'].includes(block.type)) node.className = block.type;
+    if (block.type === 'image') {
+      const url = imageUrl(block.text);
+      if (url) node.append(Object.assign(document.createElement('img'), { decoding: 'async', alt: block.text, src: url }));
+      else node.textContent = `（找不到附圖：${block.text}）`;
+      root.append(node);
+      continue;
+    }
     for (const part of parseInline(block.text)) {
       if (!part.tag) node.append(part.text);
       else node.append(Object.assign(document.createElement(part.tag), { textContent: part.text }));

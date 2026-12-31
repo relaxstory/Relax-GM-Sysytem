@@ -3,3 +3,4 @@ media/
 data/
 .update/
 version.json
+__pycache__/

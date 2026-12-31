@@ -3,7 +3,7 @@ import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const AUDIO = ['.mp3', '.m4a', '.aac', '.wav', '.ogg', '.flac'];
-const EXTENSIONS = { bgm: AUDIO, sfx: AUDIO, manual: ['.pdf', '.txt', '.md'] };
+const EXTENSIONS = { bgm: AUDIO, sfx: AUDIO, manual: ['.pdf', '.txt', '.md'], images: ['.jpg', '.jpeg', '.png', '.webp', '.gif'] };
 export const KINDS = Object.keys(EXTENSIONS);
 const SYSTEM_FILES = /^(\.|~\$|desktop\.ini$|thumbs\.db$)/i;
 

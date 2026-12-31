@@ -11,6 +11,13 @@ test('標記與自動辨識的章節', () => {
   assert.deepEqual(parseInline('播放 **01** 後 ==保密== 1 == 2'), [{ text: '播放 ' }, { tag: 'strong', text: '01' }, { text: ' 後 ' }, { tag: 'mark', text: '保密' }, { text: ' 1 == 2' }]);
 });
 
+test('附圖兩種寫法都能用，只取檔名', () => {
+  const lines = ['[圖：平面圖.jpg]', '[图:a b.png]', '![說明](images/%E5%9C%96.jpg)', '![](..\\x.png)', '請看 [圖：a.jpg] 的位置'];
+  assert.deepEqual(parseText(lines.join('\n')).map((b) => [b.type, b.text]), [
+    ['image', '平面圖.jpg'], ['image', 'a b.png'], ['image', '圖.jpg'], ['image', 'x.png'], ['line', '請看 [圖：a.jpg] 的位置'],
+  ]);
+});
+
 test('記事本常見編碼都能讀', () => {
   assert.equal(decodeText(new TextEncoder().encode('\uFEFF手冊')), '手冊');
   assert.equal(decodeText(new Uint8Array([0xff, 0xfe, 0x4b, 0x62])), '手');

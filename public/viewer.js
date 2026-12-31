@@ -26,7 +26,7 @@ export class Viewer {
   }
 
   /** key 用來記錄閱讀位置，不同劇本的同名手冊要分開記。 */
-  async open(file, { key, revision, force } = {}) {
+  async open(file, { key, revision, force, images = [] } = {}) {
     if (file === this.file && !force) return;
     this.observer?.disconnect();
     for (const page of this.pages) this.release(page);
@@ -48,9 +48,13 @@ export class Viewer {
       if (!/\.pdf$/i.test(file)) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(response.statusText);
-        const { root, headings } = renderText(decodeText(await response.arrayBuffer()));
+        const { root, headings } = renderText(decodeText(await response.arrayBuffer()), (name) => {
+          const match = images.find((i) => i.normalize().toLowerCase() === name.normalize().toLowerCase());
+          return match && `/media/images/${encodeURIComponent(match)}?r=${revision}`;
+        });
         if (this.opening !== opening) return;
         this.root.replaceChildren(root);
+        this.watchImages(root);
         this.text = { root };
         this.chapters = headings;
         this.current = Number(localStorage.getItem(this.key)) || 0; // 最上方的段落，縮放後位置仍正確
@@ -87,6 +91,40 @@ export class Viewer {
       console.error(error);
       this.file = null; // 允許重新選擇同一份再試
       this.message(`無法開啟手冊：${error.message}`);
+    }
+  }
+
+  /** 附圖捲到附近才載入；上方的圖載入後高度改變時，維持目前閱讀的位置。 */
+  watchImages(root) {
+    for (const image of root.querySelectorAll('img')) {
+      const box = image.parentElement;
+      box.style.minHeight = '12em';
+      const before = () => box.offsetTop + box.offsetHeight <= this.root.scrollTop + this.root.offsetTop + 1;
+      const resize = (change) => {
+        const height = box.offsetHeight;
+        const above = before();
+        change();
+        if (above) this.root.scrollTop += box.offsetHeight - height;
+      };
+      image.style.display = 'none';
+      const url = image.src;
+      image.removeAttribute('src');
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        image.src = url;
+      }, { root: this.root, rootMargin: '200% 0px' });
+      observer.observe(box);
+      image.onload = () => resize(() => { image.style.display = ''; box.style.minHeight = ''; });
+      image.onerror = () => resize(() => { box.style.minHeight = ''; box.textContent = `（附圖無法顯示：${image.alt}）`; });
+      image.onclick = () => {
+        const dialog = el('dialog', { className: 'zoom' });
+        dialog.append(el('img', { src: url, alt: image.alt }));
+        dialog.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        document.body.append(dialog);
+        dialog.showModal();
+      };
     }
   }
 

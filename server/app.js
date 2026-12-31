@@ -23,6 +23,7 @@ const MIME = {
   '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
   '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
   '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif',
 };
 
 const COMMAND_MAX_AGE_MS = 3000; // 超過就丟棄，避免斷線重連後音樂突然播放
@@ -67,7 +68,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
   const pending = new Map(); // 轉送中的指令 id → { ws, clientId }
   let scripts = [];
-  let library = { bgm: [], sfx: [], manual: [] };
+  let library = { bgm: [], sfx: [], manual: [], images: [] };
   let notes = null;
   let revision = 0; // 切換或更新劇本時增加，讓各畫面重新載入檔案
   let cloud = { path: settings.libraryPath, loading: false, entries: [], error: missing ? `找不到劇本存放位置 ${settings.scriptsDir}，這次先使用預設位置。接上磁碟後請重新啟動。` : null, suggestions: [], locals: {}, checkedAt: null };
@@ -149,7 +150,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
 
   async function useScript(name) {
     loadScript(name);
-    library = { bgm: [], sfx: [], manual: [] };
+    library = { bgm: [], sfx: [], manual: [], images: [] };
     round = 1;
     for (const p of players.values()) p.done = false;
     await rescan();
@@ -416,7 +417,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
       if (!isGm(req)) return sendText(res, 403, '尚未配對，請重新掃描筆電上的「GM 遙控」QR Code');
       return sendFile(req, res, path.join(PUBLIC_DIR, 'gm.html'));
     }
-    const media = /^\/media\/(bgm|sfx|manual)\/([^/\\]+)$/.exec(pathname);
+    const media = /^\/media\/(bgm|sfx|manual|images)\/([^/\\]+)$/.exec(pathname);
     if (media) {
       if (!isGm(req)) return sendText(res, 403, '沒有權限');
       const [, kind, name] = media;

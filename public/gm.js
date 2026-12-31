@@ -28,7 +28,7 @@ const connection = connect('gm', {
     if (m.t !== 'state') return;
     renderControls(m);
     renderRoster(m);
-    const key = JSON.stringify([m.script, m.revision, m.library.manual]);
+    const key = JSON.stringify([m.script, m.revision, m.library.manual, m.library.images]);
     if (key === listed) return;
     const reload = m.script !== state.script || m.revision !== state.revision;
     listed = key;
@@ -56,7 +56,7 @@ const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 function openManual(force) {
   const file = $('manual').value;
   if (file) localStorage.setItem(`manual:${state.script}`, file);
-  viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force });
+  viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force, images: state.library.images });
 }
 $('manual').onchange = () => openManual(false);
 $('zoom-in').onclick = () => viewer.zoomBy(1.2);
