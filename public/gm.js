@@ -28,16 +28,15 @@ const connection = connect('gm', {
     if (m.t !== 'state') return;
     renderControls(m);
     renderRoster(m);
-    const key = JSON.stringify([m.script, m.revision, m.library.manual, m.library.images]);
+    const key = JSON.stringify([m.script, m.revision, m.library]);
     if (key === listed) return;
-    const reload = m.script !== state.script || m.revision !== state.revision;
     listed = key;
     state = m;
     $('script').textContent = m.script;
     const wanted = localStorage.getItem(`manual:${m.script}`);
     $('manual').replaceChildren(...m.library.manual.map((f) => el('option', { value: f, textContent: stem(f) })));
     if (m.library.manual.includes(wanted)) $('manual').value = wanted;
-    openManual(reload);
+    openManual(true);
   },
 });
 
@@ -56,7 +55,7 @@ const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 function openManual(force) {
   const file = $('manual').value;
   if (file) localStorage.setItem(`manual:${state.script}`, file);
-  viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force, images: state.library.images });
+  viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force, library: state.library, run });
 }
 $('manual').onchange = () => openManual(false);
 $('zoom-in').onclick = () => viewer.zoomBy(1.2);

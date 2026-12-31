@@ -1,4 +1,4 @@
-// 文字手冊：解析簡單的標記（標題、粗體、重點、清單、引言、分隔線），其餘照原樣逐行顯示。
+// 文字手冊：解析模組標籤（【台詞】等）與簡單的標記（標題、粗體、重點、清單…），其餘照原樣逐行顯示。
 
 /** 記事本可能存成 UTF-8、UTF-16 或舊式的 Big5／GBK。 */
 export function decodeText(buffer) {
@@ -14,25 +14,82 @@ export function decodeText(buffer) {
 // 沒有加 # 的檔案，也把「第二幕 搜證」「序章」這種獨立短行當成標題
 const PLAIN_HEADING = /^(第\s*[0-9０-９一二三四五六七八九十百]+\s*[幕章回輪轮節节]|序幕|序章|尾聲|尾声|終章|终章)([\s：:、—-].{0,24})?$/;
 
+// 行首的【標籤】。畫面顯示作者寫的名稱，樣式依種類決定；不在表上的【】照一般文字顯示。
+const MODULES = {
+  say: '台詞 台词 念稿 旁白', do: '流程 步驟 步骤 操作', ask: '提問 提问 引導 引导', warn: '提醒 注意',
+  secret: '保密 機密 机密', answer: '答案 解答 真相', give: '發放 发放 線索 线索 道具', time: '時間 时间',
+  bgm: 'BGM 音樂 音乐', sfx: '音效 SFX', image: '圖 图 圖片 图片',
+};
+const MODULE_KIND = new Map(Object.entries(MODULES).flatMap(([kind, names]) => names.split(' ').map((name) => [name.toLowerCase(), kind])));
+const MODULE = /^\s*(?:【\s*([^】：:]+?)\s*(?:[：:]\s*([^】]*?)\s*)?】|\[\s*([^\]：:]+?)\s*\])\s*[：:]?\s*(.*)$/;
+const SINGLE_LINE = ['bgm', 'sfx', 'time'];
+
+function parseModule(line) {
+  const match = MODULE.exec(line);
+  const label = match?.[1] ?? match?.[3];
+  const kind = MODULE_KIND.get(label?.toLowerCase());
+  if (!kind) return null;
+  const text = [match[2], match[4]].filter(Boolean).join(' ');
+  if (kind === 'image') return { type: 'image', text: imageName(text) };
+  if (kind !== 'bgm' && kind !== 'sfx') return { type: 'module', kind, label, text };
+  const [name, ...note] = text.split(/\s*[｜|]\s*/);
+  return { type: 'module', kind, label, text: name, note: note.join(' ') };
+}
+
+const simplify = (name) => name.normalize('NFKC').toLowerCase().replace(/\.(mp3|m4a|aac|wav|ogg|flac)$/, '').replace(/[\s_-]+/g, '');
+const unnumbered = (name) => name.replace(/^\d+[.、]?/, '');
+
+/** 用手冊寫的曲名找檔案：可省略副檔名和開頭編號；只有部分相符時，必須只有一個符合。 */
+export function findTrack(name, files) {
+  const wanted = simplify(name);
+  if (!wanted) return undefined;
+  const only = (test) => { const found = files.filter((f) => test(simplify(f))); return found.length === 1 ? found[0] : undefined; };
+  return only((f) => f === wanted) ?? only((f) => unnumbered(f) === wanted || unnumbered(f) === unnumbered(wanted) && !/^\d/.test(f))
+    ?? (wanted.length > 1 ? only((f) => f.includes(wanted)) : undefined);
+}
+
 // 圖片一律放在 images 資料夾，寫成 images/平面圖.jpg 也可以
 function imageName(value) {
   const name = value.split(/[/\\]/).pop();
   try { return decodeURIComponent(name); } catch { return name; }
 }
 
+/** 模組的內容一直延續到空行，或下一個標籤、標題、附圖、分隔線為止。 */
 export function parseText(text) {
-  return text.replace(/\r\n?/g, '\n').split('\n').map((raw) => {
-    const line = raw.trimEnd();
-    let match;
-    if (!line.trim()) return { type: 'blank', text: '' };
-    if ((match = /^\s*(?:\[[圖图][：:]\s*(.+?)\s*\]|!\[[^\]]*\]\(<?(.+?)>?\))\s*$/.exec(line))) return { type: 'image', text: imageName(match[1] ?? match[2]) };
-    if ((match = /^(#{1,6})\s*([^#\s].*)$/.exec(line))) return { type: 'heading', level: Math.min(3, match[1].length), text: match[2].replace(/\s+#+$/, '') };
-    if (PLAIN_HEADING.test(line.trim())) return { type: 'heading', level: 1, text: line.trim() };
-    if (/^\s*([-*_=])\1{2,}$/.test(line)) return { type: 'rule', text: '' };
-    if ((match = /^\s*[-*•]\s+(.+)$/.exec(line))) return { type: 'item', text: match[1] };
-    if ((match = /^\s*>\s?(.*)$/.exec(line))) return { type: 'quote', text: match[1] };
-    return { type: 'line', text: line };
-  });
+  const blocks = [];
+  let open = null;
+  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const module = parseModule(raw);
+    const block = module ?? parseLine(raw);
+    if (!module && open && ['line', 'item', 'quote'].includes(block.type)) {
+      open.lines.push(block);
+      continue;
+    }
+    open = null;
+    if (module?.type === 'module') {
+      module.lines = [];
+      if (!SINGLE_LINE.includes(module.kind)) {
+        if (module.text) module.lines.push({ type: 'line', text: module.text });
+        delete module.text;
+        open = module;
+      }
+    }
+    blocks.push(block);
+  }
+  return blocks;
+}
+
+function parseLine(raw) {
+  const line = raw.trimEnd();
+  let match;
+  if (!line.trim()) return { type: 'blank', text: '' };
+  if ((match = /^\s*(?:\[[圖图][：:]\s*(.+?)\s*\]|!\[[^\]]*\]\(<?(.+?)>?\))\s*$/.exec(line))) return { type: 'image', text: imageName(match[1] ?? match[2]) };
+  if ((match = /^(#{1,6})\s*([^#\s].*)$/.exec(line))) return { type: 'heading', level: Math.min(3, match[1].length), text: match[2].replace(/\s+#+$/, '') };
+  if (PLAIN_HEADING.test(line.trim())) return { type: 'heading', level: 1, text: line.trim() };
+  if (/^\s*([-*_=])\1{2,}$/.test(line)) return { type: 'rule', text: '' };
+  if ((match = /^\s*[-*•]\s+(.+)$/.exec(line))) return { type: 'item', text: match[1] };
+  if ((match = /^\s*>\s?(.*)$/.exec(line))) return { type: 'quote', text: match[1] };
+  return { type: 'line', text: line };
 }
 
 /** 行內標記：**粗體**、==重點== */
@@ -46,12 +103,49 @@ export function parseInline(text) {
 
 const plain = (text) => parseInline(text).map((p) => p.text).join('');
 
+function appendInline(node, text) {
+  for (const part of parseInline(text)) {
+    if (!part.tag) node.append(part.text);
+    else node.append(Object.assign(document.createElement(part.tag), { textContent: part.text }));
+  }
+}
+
+const make = (tag, className, textContent = '') => Object.assign(document.createElement(tag), { className, textContent });
+
+function renderModule({ kind, label, text, note, lines }, tracks, run) {
+  const node = make('section', `module ${kind}`);
+  node.append(make('b', 'label', label));
+  const body = make('div', 'body');
+  node.append(body);
+  if (kind === 'bgm' || kind === 'sfx') {
+    const stop = /^(停|停止|stop)$/i.test(text);
+    const file = stop ? null : findTrack(text, tracks[kind]);
+    if (stop || file) {
+      const button = make('button', '', stop ? `■ 停止${kind === 'bgm' ? ' BGM' : '音效'}` : `▶ ${text}`);
+      if (stop) button.onclick = () => run?.(kind === 'bgm' ? 'stop' : 'stopSfx');
+      else { button.title = file; button.onclick = () => run?.(kind === 'bgm' ? 'play' : 'sfx', { file }); }
+      body.append(button);
+    } else body.append(make('span', 'missing', text ? `${text}（找不到音檔，或有多個相似檔名）` : '（沒有填寫曲名）'));
+    if (note) body.append(make('small', '', note));
+  } else if (kind === 'time') appendInline(body, text);
+  for (const line of lines) {
+    const row = make('div', line.type);
+    appendInline(row, line.text);
+    body.append(row);
+  }
+  return node;
+}
+
 /** 一律以 textContent 建立內容，手冊裡的 HTML 只會當成文字顯示。 */
-export function renderText(text, imageUrl = () => null) {
+export function renderText(text, { imageUrl = () => null, tracks = { bgm: [], sfx: [] }, run } = {}) {
   const root = document.createElement('article');
   root.className = 'text';
   const headings = [];
   for (const block of parseText(text)) {
+    if (block.type === 'module') {
+      root.append(renderModule(block, tracks, run));
+      continue;
+    }
     const node = document.createElement(block.type === 'heading' ? `h${block.level + 1}` : block.type === 'rule' ? 'hr' : 'div');
     if (!['heading', 'rule'].includes(block.type)) node.className = block.type;
     if (block.type === 'image') {
@@ -61,10 +155,7 @@ export function renderText(text, imageUrl = () => null) {
       root.append(node);
       continue;
     }
-    for (const part of parseInline(block.text)) {
-      if (!part.tag) node.append(part.text);
-      else node.append(Object.assign(document.createElement(part.tag), { textContent: part.text }));
-    }
+    appendInline(node, block.text);
     if (block.type === 'heading') headings.push({ level: block.level, title: plain(block.text), index: root.children.length });
     root.append(node);
   }

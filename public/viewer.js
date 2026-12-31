@@ -26,7 +26,7 @@ export class Viewer {
   }
 
   /** key 用來記錄閱讀位置，不同劇本的同名手冊要分開記。 */
-  async open(file, { key, revision, force, images = [] } = {}) {
+  async open(file, { key, revision, force, library = {}, run } = {}) {
     if (file === this.file && !force) return;
     this.observer?.disconnect();
     for (const page of this.pages) this.release(page);
@@ -48,9 +48,13 @@ export class Viewer {
       if (!/\.pdf$/i.test(file)) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(response.statusText);
-        const { root, headings } = renderText(decodeText(await response.arrayBuffer()), (name) => {
-          const match = images.find((i) => i.normalize().toLowerCase() === name.normalize().toLowerCase());
-          return match && `/media/images/${encodeURIComponent(match)}?r=${revision}`;
+        const { root, headings } = renderText(decodeText(await response.arrayBuffer()), {
+          tracks: library,
+          run,
+          imageUrl: (name) => {
+            const match = library.images.find((i) => i.normalize().toLowerCase() === name.normalize().toLowerCase());
+            return match && `/media/images/${encodeURIComponent(match)}?r=${revision}`;
+          },
         });
         if (this.opening !== opening) return;
         this.root.replaceChildren(root);
