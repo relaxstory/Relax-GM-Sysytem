@@ -16,6 +16,17 @@
     <button id="start" class="big">開場</button>
     <p class="hint">按下後筆電才能發出聲音。帶場期間請保持這個分頁開啟。</p>
   </section>
+  <section id="library">
+    <div class="row"><h1>劇本</h1><span><button id="new-script">新增劇本</button> <button id="open-folder">開啟資料夾</button></span></div>
+    <p id="cloud-error" class="feedback warn" hidden></p>
+    <p class="hint" id="usage"></p>
+    <div id="scripts"></div>
+    <h2>劇本庫（Google 雲端硬碟）</h2>
+    <div id="cloud-setup"></div>
+    <p class="hint" id="cloud-path"></p>
+  </section>
+  <section id="controls"></section>
+  <section id="roster"></section>
   <section id="connect">
     <label>區網位址 <select id="address"></select></label>
     <div class="qrs">
@@ -24,11 +35,8 @@
       <figure><div id="player-qr" class="qr"></div>
         <figcaption>玩家加入<br><code id="player-url"></code></figcaption></figure>
     </div>
-    <button id="open-folder">開啟素材資料夾</button>
-    <p class="hint"><code id="media-dir"></code><br>放入或移除檔案後，幾秒內會自動更新。<br>程式版本：<span id="version"></span></p>
+    <p class="hint">程式版本：<span id="version"></span></p>
   </section>
-  <section id="roster"></section>
-  <section id="controls"></section>
 </main>
 <script type="module" src="/static/host.js"></script>
 </body>

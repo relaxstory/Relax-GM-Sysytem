@@ -12,13 +12,13 @@ function openBrowser() {
 }
 
 try {
-  const { mediaDir, dataDir, migrated } = prepareStorage();
-  await createApp({ mediaDir, dataDir }).listen(port);
+  const { scriptsDir, dataDir, migrated } = prepareStorage();
+  await createApp({ scriptsDir, dataDir }).listen(port);
   console.log('劇本殺 GM 帶場系統已啟動，帶場期間請不要關閉這個視窗。\n');
   console.log(`  筆電主機畫面：${hostUrl}`);
   for (const { name, address } of listAddresses()) console.log(`  玩家網址（${name}）：http://${address}:${port}/`);
-  console.log(`  素材資料夾：${mediaDir}`);
-  if (migrated) console.log('  已從舊版複製素材。確認無誤後，可刪除程式資料夾內的 media 和 data。');
+  console.log(`  劇本資料夾：${scriptsDir}`);
+  if (migrated) console.log('  已把舊版素材複製成「我的劇本」。確認無誤後，可刪除舊的 media 資料夾。');
   console.log('\n要結束時按 Ctrl+C，或直接關閉視窗。');
   openBrowser();
 } catch (error) {

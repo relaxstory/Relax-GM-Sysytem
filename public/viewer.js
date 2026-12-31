@@ -21,32 +21,35 @@ export class Viewer {
     new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => this.layout(), 150); }).observe(root);
   }
 
-  async open(file) {
-    if (file === this.file) return;
+  /** key 用來記錄閱讀位置，不同劇本的同名手冊要分開記。 */
+  async open(file, { key, revision, force } = {}) {
+    if (file === this.file && !force) return;
     this.observer?.disconnect();
     for (const page of this.pages) this.release(page);
     this.task?.destroy();
     this.task = null;
     this.file = file;
+    this.key = `pos:${key}`;
+    const opening = this.opening = {};
     this.pages = [];
     this.current = null;
     this.onPage('');
-    if (!file) return this.message('請把手冊（PDF 或 TXT）放進筆電素材資料夾的 manual');
+    if (!file) return this.message('請把手冊（PDF 或 TXT）放進劇本資料夾的 manual');
     this.message('載入中…');
-    const url = `/media/manual/${encodeURIComponent(file)}`;
+    const url = `/media/manual/${encodeURIComponent(file)}?r=${revision}`;
     try {
       if (!/\.pdf$/i.test(file)) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(response.statusText);
         const text = await response.text();
-        if (this.file !== file) return;
+        if (this.opening !== opening) return;
         this.root.replaceChildren(el('pre', { className: 'text', textContent: text }));
         this.layout();
-        this.root.scrollTop = Number(localStorage.getItem(`pos:${file}`)) || 0;
+        this.root.scrollTop = Number(localStorage.getItem(this.key)) || 0;
         return;
       }
       const { getDocument } = await loadPdfjs();
-      if (this.file !== file) return;
+      if (this.opening !== opening) return;
       const task = getDocument({
         url, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/',
         isEvalSupported: false, disableAutoFetch: true, disableStream: true,
@@ -54,16 +57,16 @@ export class Viewer {
       this.task = task;
       const pdf = await task.promise;
       const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
-      if (this.file !== file) return;
+      if (this.opening !== opening) return;
       this.pdf = pdf;
       this.pages = Array.from({ length: pdf.numPages }, (_, i) => ({
         number: i + 1, width: first.width, height: first.height, box: el('div', { className: 'page' }),
       }));
       this.root.replaceChildren(...this.pages.map((p) => p.box));
-      this.current = Math.min(pdf.numPages, Number(localStorage.getItem(`pos:${file}`)) || 1);
+      this.current = Math.min(pdf.numPages, Number(localStorage.getItem(this.key)) || 1);
       this.layout();
     } catch (error) {
-      if (this.file !== file) return;
+      if (this.opening !== opening) return;
       console.error(error);
       this.file = null; // 允許重新選擇同一份再試
       this.message(`無法開啟手冊：${error.message}`);
@@ -147,13 +150,13 @@ export class Viewer {
   track() {
     if (!this.file) return;
     if (!this.pages.length) {
-      if (this.root.querySelector('pre')) localStorage.setItem(`pos:${this.file}`, Math.round(this.root.scrollTop));
+      if (this.root.querySelector('pre')) localStorage.setItem(this.key, Math.round(this.root.scrollTop));
       return;
     }
     const middle = this.root.scrollTop + this.root.offsetTop + this.root.clientHeight / 2;
     const page = this.pages.findLast((p) => p.box.offsetTop <= middle) ?? this.pages[0];
     this.current = page.number;
     this.onPage(`${page.number} / ${this.pages.length} 頁`);
-    localStorage.setItem(`pos:${this.file}`, page.number);
+    localStorage.setItem(this.key, page.number);
   }
 }

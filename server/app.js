@@ -2,14 +2,16 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
-import { scanLibrary } from './library.js';
+import { readJson, writeJson } from './files.js';
+import { KINDS, scanLibrary } from './library.js';
 import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
-import { ROOT } from './paths.js';
+import { DEFAULT_SCRIPT, ROOT } from './paths.js';
+import { deleteLocal, download, findLibraries, inspectLocal, listCloud } from './sync.js';
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PDFJS_DIR = path.join(ROOT, 'node_modules', 'pdfjs-dist');
@@ -52,14 +54,20 @@ function loadToken(dataDir) {
   return token;
 }
 
-export function createApp({ mediaDir, dataDir }) {
+export function createApp({ scriptsDir, dataDir }) {
   const gmToken = loadToken(dataDir);
   const version = readVersion();
-  const notes = openNotes(mediaDir);
+  const settingsFile = path.join(dataDir, 'settings.json');
+  const settings = { libraryPath: null, current: null, ...readJson(settingsFile) };
   const clients = new Set(); // { ws, role, player? }
   const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
   const pending = new Map(); // 轉送中的指令 id → { ws, clientId }
+  let scripts = [];
   let library = { bgm: [], sfx: [], manual: [] };
+  let notes = null;
+  let revision = 0; // 切換或更新劇本時增加，讓各畫面重新載入檔案
+  let cloud = { path: settings.libraryPath, loading: false, entries: [], error: null, suggestions: [], locals: {}, checkedAt: null };
+  let job = null; // 下載中的劇本 { name, done, total, abort }
   let playback = null;
   let host = null; // 唯一負責發出聲音的播放頁面
   let round = 1;
@@ -83,7 +91,7 @@ export function createApp({ mediaDir, dataDir }) {
   function gmState() {
     const list = [...players.values()].map((p) => ({ id: p.publicId, name: p.name, done: p.done, online: connected(p.publicId) }));
     return {
-      t: 'state', round, players: list, library, notes: notes.all(), playback, hostOnline: !!host,
+      t: 'state', round, players: list, scripts, script: settings.current, revision, library, notes: notes.all(), playback, hostOnline: !!host,
       devices: {
         gm: [...clients].filter((c) => c.role === 'gm').length,
         player: [...clients].filter((c) => c.role === 'player').length,
@@ -101,12 +109,176 @@ export function createApp({ mediaDir, dataDir }) {
     }
   }
 
-  async function rescan() {
-    const latest = await scanLibrary(mediaDir);
-    if (JSON.stringify(latest) !== JSON.stringify(library)) {
-      library = latest;
-      broadcast();
+  // ---------- 劇本 ----------
+  const scriptDir = () => path.join(scriptsDir, settings.current);
+  const saveSettings = () => writeJson(settingsFile, settings);
+
+  function loadScript(name) {
+    if (settings.current !== name) {
+      settings.current = name;
+      saveSettings();
     }
+    for (const kind of KINDS) mkdirSync(path.join(scriptDir(), kind), { recursive: true });
+    notes = openNotes(scriptDir());
+    revision += 1;
+  }
+
+  let scanning = Promise.resolve();
+  /** 依序執行，避免兩次掃描交錯時以舊結果蓋掉新結果。 */
+  function rescan() {
+    scanning = scanning.catch(() => {}).then(async () => {
+      const before = JSON.stringify([scripts, settings.current, revision, library]);
+      const entries = await readdir(scriptsDir, { withFileTypes: true }).catch(() => []);
+      scripts = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true }));
+      if (!scripts.length) scripts = [DEFAULT_SCRIPT];
+      if (!notes || !scripts.includes(settings.current)) loadScript(scripts.includes(settings.current) ? settings.current : scripts[0]);
+      const script = settings.current;
+      const latest = await scanLibrary(scriptDir());
+      if (script !== settings.current) return; // 掃描期間切換了劇本，由切換時排入的掃描處理
+      library = latest;
+      if (JSON.stringify([scripts, settings.current, revision, library]) !== before) broadcast();
+    });
+    return scanning;
+  }
+
+  async function useScript(name) {
+    loadScript(name);
+    library = { bgm: [], sfx: [], manual: [] };
+    round = 1;
+    for (const p of players.values()) p.done = false;
+    await rescan();
+    broadcast();
+  }
+
+  // ---------- 劇本庫（只有筆電主機畫面能操作） ----------
+  const sendCloud = () => send(host?.ws, {
+    t: 'cloud', ...cloud, job: job && { name: job.name, done: job.done, total: job.total },
+  });
+
+  async function refreshCloud(keepError = false) {
+    const target = settings.libraryPath;
+    cloud = { ...cloud, path: target, loading: true, error: keepError ? cloud.error : null };
+    sendCloud();
+    let { error } = cloud;
+    let entries = [];
+    let suggestions = [];
+    let { checkedAt } = cloud;
+    const locals = {};
+    for (const name of scripts) locals[name] = await inspectLocal(path.join(scriptsDir, name)).catch(() => null);
+    try {
+      if (target) {
+        entries = await listCloud(target, scriptsDir);
+        checkedAt = Date.now();
+      } else suggestions = await findLibraries();
+    } catch (cause) {
+      error = cause.code === 'ENOENT' || cause.code === 'ENOTDIR'
+        ? '找不到劇本庫資料夾，請確認 Google 雲端硬碟已啟動並登入' : `無法讀取劇本庫：${cause.message}`;
+    }
+    if (target !== settings.libraryPath) return; // 期間改了路徑，以新的為準
+    cloud = { path: target, loading: false, entries, error, suggestions, locals, checkedAt };
+    sendCloud();
+  }
+
+  function setLibraryPath(value) {
+    const target = String(value ?? '').trim().replace(/^"(.*)"$/, '$1');
+    const relative = path.relative(scriptsDir, target);
+    if (target && !path.isAbsolute(target)) cloud.error = '請貼上完整路徑，例如 G:\\我的雲端硬碟\\劇本庫';
+    else if (target && !relative.startsWith('..') && !path.isAbsolute(relative)) cloud.error = '劇本庫不能放在筆電的劇本資料夾裡';
+    else {
+      settings.libraryPath = target || null;
+      saveSettings();
+      cloud = { ...cloud, entries: [], checkedAt: null };
+      return refreshCloud();
+    }
+    sendCloud();
+  }
+
+  async function downloadScript(name) {
+    if (job || !settings.libraryPath) return;
+    if (name === settings.current && (playback?.file || playback?.effects?.length)) {
+      cloud.error = '這個劇本正在播放，請先按「全部停止」再更新';
+      return sendCloud();
+    }
+    const abort = new AbortController();
+    const current = job = { name, done: 0, total: 0, abort };
+    cloud.error = null;
+    sendCloud();
+    let lastSent = 0;
+    try {
+      await download({
+        libraryPath: settings.libraryPath, scriptsDir, name, signal: abort.signal,
+        onProgress(done, total) {
+          Object.assign(current, { done, total });
+          if (Date.now() - lastSent < 250) return;
+          lastSent = Date.now();
+          sendCloud();
+        },
+      });
+      if (name === settings.current) loadScript(name);
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        console.error(error);
+        cloud.error = `「${name}」下載失敗：${error.code === 'ENOSPC' ? '筆電空間不足' : error.message}`;
+      }
+    } finally {
+      job = null;
+    }
+    await rescan();
+    broadcast(); // 檔名沒變、只有內容更新時，也要通知各畫面重新載入
+    await refreshCloud(true);
+  }
+
+  async function createScript(value) {
+    const name = String(value ?? '').trim().slice(0, 60);
+    const invalid = !name || /[\\/:*?"<>|\x00-\x1f]|^\.|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name);
+    if (invalid) cloud.error = '劇本名稱不能空白，也不能包含 \\ / : * ? " < > |';
+    else if (existsSync(path.join(scriptsDir, name))) cloud.error = `已經有「${name}」這個劇本`;
+    else {
+      mkdirSync(path.join(scriptsDir, name));
+      cloud.error = null;
+      await useScript(name);
+      return refreshCloud(true);
+    }
+    sendCloud();
+  }
+
+  async function deleteScript(name) {
+    if (!scripts.includes(name)) return;
+    if (name === settings.current) cloud.error = '使用中的劇本不能刪除，請先切換到其他劇本';
+    else if (job) cloud.error = '下載完成後才能刪除劇本';
+    else {
+      cloud.error = null;
+      try {
+        await deleteLocal(scriptsDir, name);
+      } catch (error) {
+        console.error(error);
+        cloud.error = `「${name}」無法完全刪除，請關閉正在使用這些檔案的程式後再試`;
+      }
+      await rescan();
+      return refreshCloud(true);
+    }
+    sendCloud();
+  }
+
+  function onHostRequest(m) {
+    const run = {
+      openFolder: () => openFolder(scriptDir()),
+      useScript: () => scripts.includes(m.name) && m.name !== settings.current && useScript(m.name),
+      createScript: () => createScript(m.name),
+      deleteScript: () => deleteScript(m.name),
+      refreshCloud: async () => { await rescan(); await refreshCloud(); },
+      setLibraryPath: () => setLibraryPath(m.path),
+      download: () => downloadScript(m.name),
+      cancelDownload: () => job?.abort.abort(),
+    }[m.t];
+    if (!run) return false;
+    Promise.resolve().then(run).catch((error) => {
+      console.error(error);
+      cloud.error = `操作失敗：${error.message}`;
+      sendCloud();
+    });
+    return true;
   }
 
   // ---------- HTTP ----------
@@ -161,7 +333,7 @@ export function createApp({ mediaDir, dataDir }) {
       const svg = (text) => QRCode.toString(text, { type: 'svg', margin: 2 });
       return { name, address, playerUrl: `${base}/`, playerQr: await svg(`${base}/`), gmQr: await svg(`${base}/gm?k=${gmToken}`) };
     }));
-    return { addresses, mediaDir, version };
+    return { addresses, scriptDir: scriptDir(), version };
   }
 
   async function handle(req, res) {
@@ -195,7 +367,7 @@ export function createApp({ mediaDir, dataDir }) {
       if (!isGm(req)) return sendText(res, 403, '沒有權限');
       const [, kind, name] = media;
       if (!library[kind].includes(name)) return sendText(res, 404, '找不到檔案');
-      return sendFile(req, res, path.join(mediaDir, kind, name), { 'Cache-Control': 'private, no-cache' });
+      return sendFile(req, res, path.join(scriptDir(), kind, name), { 'Cache-Control': 'private, no-cache' });
     }
     if (pathname.startsWith('/static/')) return sendWithin(req, res, PUBLIC_DIR, pathname.slice('/static/'.length));
     if (pathname.startsWith('/pdfjs/')) return sendWithin(req, res, PDFJS_DIR, pathname.slice('/pdfjs/'.length));
@@ -243,6 +415,7 @@ export function createApp({ mediaDir, dataDir }) {
     }
     send(ws, { t: 'hello', now: Date.now() });
     broadcast();
+    if (role === 'host') refreshCloud();
 
     ws.on('message', (raw) => {
       let message;
@@ -269,7 +442,7 @@ export function createApp({ mediaDir, dataDir }) {
         playback = m.state;
         return broadcast();
       }
-      if (m.t === 'openFolder') return openFolder(mediaDir);
+      if (onHostRequest(m)) return;
       if (m.t === 'ack') {
         const origin = pending.get(m.id);
         pending.delete(m.id);
@@ -349,6 +522,7 @@ export function createApp({ mediaDir, dataDir }) {
       return server.address().port;
     },
     async close() {
+      job?.abort.abort();
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();
       server.closeAllConnections();

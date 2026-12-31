@@ -73,14 +73,14 @@ test('不會更新 Git 開發資料夾', async () => {
   await assert.rejects(update({ root: dir, log }), /git pull/);
 });
 
-test('舊版素材只在第一次複製，之後不再覆蓋', () => {
+test('舊版素材只在第一次轉成劇本，之後不再覆蓋', () => {
   write('app/media/bgm/a.mp3', '音樂');
   write('app/media/notes.json', '{}');
   const options = { root: path.join(dir, 'app'), homeDir: path.join(dir, 'home') };
   assert.equal(prepareStorage(options).migrated, true);
-  assert.equal(read('home/media/bgm/a.mp3'), '音樂');
-  assert.equal(existsSync(path.join(dir, 'home/media/manual')), true);
-  rmSync(path.join(dir, 'home/media/bgm/a.mp3'));
+  assert.equal(read('home/scripts/我的劇本/bgm/a.mp3'), '音樂');
+  assert.equal(existsSync(path.join(dir, 'home/scripts/我的劇本/manual')), true);
+  rmSync(path.join(dir, 'home/scripts/我的劇本/bgm/a.mp3'));
   assert.equal(prepareStorage(options).migrated, false);
-  assert.equal(existsSync(path.join(dir, 'home/media/bgm/a.mp3')), false);
+  assert.equal(existsSync(path.join(dir, 'home/scripts/我的劇本/bgm/a.mp3')), false);
 });

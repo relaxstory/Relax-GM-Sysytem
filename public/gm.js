@@ -5,6 +5,7 @@ import { Viewer } from './viewer.js';
 const $ = (id) => document.getElementById(id);
 const viewer = new Viewer($('viewer'), (text) => { $('page').textContent = text; });
 let listed = '';
+let state = {};
 
 const connection = connect('gm', {
   onStatus({ online, latency }) {
@@ -16,13 +17,16 @@ const connection = connect('gm', {
     if (m.t !== 'state') return;
     renderControls(m);
     renderRoster(m);
-    const key = JSON.stringify(m.library.manual);
+    const key = JSON.stringify([m.script, m.revision, m.library.manual]);
     if (key === listed) return;
+    const reload = m.script !== state.script || m.revision !== state.revision;
     listed = key;
-    const wanted = $('manual').value || localStorage.getItem('manual');
+    state = m;
+    $('script').textContent = m.script;
+    const wanted = localStorage.getItem(`manual:${m.script}`);
     $('manual').replaceChildren(...m.library.manual.map((f) => el('option', { value: f, textContent: stem(f) })));
     if (m.library.manual.includes(wanted)) $('manual').value = wanted;
-    openManual();
+    openManual(reload);
   },
 });
 
@@ -38,12 +42,12 @@ const saveNote = async (file, text) => report(await connection.request('note', {
 const renderControls = createControls($('controls'), run, saveNote);
 const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 
-function openManual() {
+function openManual(force) {
   const file = $('manual').value;
-  if (file) localStorage.setItem('manual', file);
-  viewer.open(file);
+  if (file) localStorage.setItem(`manual:${state.script}`, file);
+  viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force });
 }
-$('manual').onchange = openManual;
+$('manual').onchange = () => openManual(false);
 $('zoom-in').onclick = () => viewer.zoomBy(1.2);
 $('zoom-out').onclick = () => viewer.zoomBy(1 / 1.2);
 const setDark = (on) => {

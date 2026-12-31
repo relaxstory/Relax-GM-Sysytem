@@ -43,7 +43,7 @@ export function createControls(root, run, saveNote) {
         if (text !== null) saveNote(file, text);
       };
       const fill = (box, kind, items) => box.replaceChildren(...(items.length
-        ? items : [el('p', { className: 'hint', textContent: `請把檔案放進筆電素材資料夾的 ${kind}` })]));
+        ? items : [el('p', { className: 'hint', textContent: `請把檔案放進劇本資料夾的 ${kind}` })]));
       fill(bgm, 'bgm', library.bgm.map((file) => el('div', { className: 'track' },
         play(file, 'play', stem(file), ...(notes[file] ? [el('small', { textContent: notes[file] })] : [])),
         el('button', { className: 'edit', textContent: notes[file] ? '✎' : '＋註記', ariaLabel: `編輯註記：${stem(file)}`, onclick: () => editNote(file) }))));

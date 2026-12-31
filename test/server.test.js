@@ -16,10 +16,10 @@ const LAN = 'laptop.lan';
 
 before(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'gm-'));
-  for (const kind of ['bgm', 'sfx', 'manual']) await mkdir(path.join(dir, 'media', kind), { recursive: true });
-  await writeFile(path.join(dir, 'media/bgm/01 開場 100%.mp3'), '0123456789');
-  await writeFile(path.join(dir, 'media/manual/手冊.pdf'), 'secret');
-  app = createApp({ mediaDir: path.join(dir, 'media'), dataDir: path.join(dir, 'data') });
+  for (const kind of ['bgm', 'sfx', 'manual']) await mkdir(path.join(dir, 'scripts/甲', kind), { recursive: true });
+  await writeFile(path.join(dir, 'scripts/甲/bgm/01 開場 100%.mp3'), '0123456789');
+  await writeFile(path.join(dir, 'scripts/甲/manual/手冊.pdf'), 'secret');
+  app = createApp({ scriptsDir: path.join(dir, 'scripts'), dataDir: path.join(dir, 'data') });
   port = await app.listen(0);
 });
 after(async () => {
@@ -133,12 +133,49 @@ test('音樂註記：GM 可編輯並存檔，玩家不能改也看不到', async
   gm.send({ t: 'note', id: 3, file, text: '  第一幕  ' });
   assert.equal((await gm.until((m) => m.t === 'ack')).ok, true);
   assert.deepEqual((await gm.until((m) => m.t === 'state')).notes, { [file]: '第一幕' });
-  assert.deepEqual(openNotes(path.join(dir, 'media')).all(), { [file]: '第一幕' });
+  assert.deepEqual(openNotes(path.join(dir, 'scripts/甲')).all(), { [file]: '第一幕' });
   assert.equal(JSON.stringify(player.messages).includes('第一幕'), false);
   gm.send({ t: 'note', id: 4, file, text: '' });
   assert.deepEqual((await gm.until((m) => m.t === 'state' && !m.notes[file])).notes, {});
   gm.ws.close();
   player.ws.close();
+});
+
+test('劇本庫：只有主機能操作；下載後切換劇本，手冊跟著換', async () => {
+  const cloudDir = path.join(dir, 'cloud');
+  await mkdir(path.join(cloudDir, '乙/manual'), { recursive: true });
+  await writeFile(path.join(cloudDir, '乙/manual/手冊.pdf'), 'script-b');
+  const gm = open('gm', gmCookie());
+  const host = open('host', localHost());
+  await Promise.all([gm.ready, host.ready]);
+  gm.send({ t: 'createScript', name: '亂建' });
+  gm.send({ t: 'setLibraryPath', path: '/' });
+  host.send({ t: 'createScript', name: '../逃脫' });
+  assert.match((await host.until((m) => m.t === 'cloud' && m.error)).error, /名稱/);
+  host.send({ t: 'setLibraryPath', path: `"${cloudDir}"` });
+  const listed = await host.until((m) => m.t === 'cloud' && m.entries.length);
+  assert.deepEqual(listed.entries.map((e) => [e.name, e.status]), [['乙', 'none']]);
+  host.send({ t: 'download', name: '乙' });
+  await host.until((m) => m.t === 'cloud' && m.entries[0]?.status === 'latest');
+  host.send({ t: 'useScript', name: '乙' });
+  const state = await gm.until((m) => m.t === 'state' && m.script === '乙' && m.library.manual.length);
+  assert.deepEqual(state.scripts, ['乙', '甲'].sort((a, b) => a.localeCompare(b, 'zh-Hant')));
+  assert.equal(gm.messages.some((m) => m.t === 'cloud'), false);
+  assert.equal((await get(`/media/manual/${encodeURIComponent('手冊.pdf')}`, { Host: LAN, Cookie: gmCookie().cookie })).body, 'script-b');
+  await writeFile(path.join(cloudDir, '乙/manual/手冊.pdf'), 'script-b 第二版');
+  host.send({ t: 'download', name: '乙' });
+  await gm.until((m) => m.t === 'state' && m.script === '乙' && m.revision > state.revision);
+  host.send({ t: 'deleteScript', name: '乙' });
+  assert.match((await host.until((m) => m.t === 'cloud' && m.error)).error, /使用中/);
+  host.send({ t: 'useScript', name: '甲' });
+  await gm.until((m) => m.t === 'state' && m.script === '甲' && m.library.manual.length);
+  gm.send({ t: 'deleteScript', name: '乙' });
+  host.send({ t: 'deleteScript', name: '../cloud' });
+  host.send({ t: 'deleteScript', name: '乙' });
+  await host.until((m) => m.t === 'cloud' && !m.loading && m.entries[0]?.status === 'none');
+  assert.deepEqual((await gm.until((m) => m.t === 'state' && m.scripts.length === 1)).scripts, ['甲']);
+  gm.ws.close();
+  host.ws.close();
 });
 
 test('玩家回報、重連保留狀態、重置，且只收到人數', async () => {

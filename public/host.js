@@ -1,6 +1,7 @@
 import { connect, el } from './connection.js';
 import { createControls, createRoster } from './controls.js';
 import { Player } from './audio.js';
+import { createLibrary } from './scripts.js';
 
 const $ = (id) => document.getElementById(id);
 const player = new Player(() => {
@@ -8,6 +9,7 @@ const player = new Player(() => {
   connection?.send({ t: 'playback', state: player.state });
 });
 let connection = null;
+const library = createLibrary($, (m) => connection.send(m));
 let info = { addresses: [] };
 let showGmQr = true;
 let gmCount = 0;
@@ -36,13 +38,16 @@ connection = connect('host', {
   async onMessage(m) {
     if (m.t === 'hello') connection.send({ t: 'playback', state: player.state });
     else if (m.t === 'state') {
-      player.tracks = m.library.bgm;
+      player.setScript(m);
+      library.setState(m);
       renderControls(m);
       renderRoster(m);
       $('devices').textContent = `已連線：GM 裝置 ${m.devices.gm}，玩家 ${m.devices.player}`;
       if (m.devices.gm > gmCount) showGmQr = false; // 有 GM 裝置配對後自動隱藏，避免玩家掃到
       gmCount = m.devices.gm;
       renderQr();
+    } else if (m.t === 'cloud') {
+      library.setCloud(m);
     } else if (m.t === 'cmd') {
       try {
         await player.run(m);
@@ -76,7 +81,6 @@ async function refresh() {
       const chosen = $('address').value;
       $('address').replaceChildren(...info.addresses.map((a) => el('option', { value: a.address, textContent: `${a.address}（${a.name}）` })));
       if (info.addresses.some((a) => a.address === chosen)) $('address').value = chosen;
-      $('media-dir').textContent = info.mediaDir;
       $('version').textContent = info.version ?? '尚未記錄，執行一次 update.bat 後會顯示';
       renderQr();
     }
@@ -84,7 +88,6 @@ async function refresh() {
 }
 
 $('start').onclick = () => player.start();
-$('open-folder').onclick = () => connection.send({ t: 'openFolder' });
 $('address').onchange = renderQr;
 $('toggle-gm').onclick = () => { showGmQr = !showGmQr; renderQr(); };
 refresh();

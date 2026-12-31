@@ -1,25 +1,15 @@
 // 從 GitHub 下載預設分支的最新版並替換程式檔。不需要安裝 Git，也不會動到素材。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { move, remove } from './files.js';
 import { ROOT } from './paths.js';
 
 const REPO = 'relaxstory/Relax-GM-Sysytem';
 const PROTECTED = new Set(['media', 'data', 'node_modules', '.git', '.update', 'version.json']);
 
 const read = (file) => { try { return readFileSync(file, 'utf8'); } catch { return null; } };
-const remove = (target) => rmSync(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-
-/** Windows 上防毒或索引程式可能短暫鎖住檔案，稍等再試。 */
-function move(from, to) {
-  for (let attempt = 1; ; attempt++) {
-    try { return renameSync(from, to); } catch (error) {
-      if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-    }
-  }
-}
 
 function extract(archive, cwd) {
   // 指定 Windows 內建的 tar，避免用到其他軟體附帶、不認得磁碟機代號的版本

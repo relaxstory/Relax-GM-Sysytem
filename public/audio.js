@@ -1,7 +1,6 @@
 // 筆電上的播放器。BGM 以串流播放，音效預先解碼以縮短延遲。
 const FADE = 1.5;
 const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
-const url = (kind, file) => `/media/${kind}/${encodeURIComponent(file)}`;
 
 export class Player {
   constructor(onChange) {
@@ -11,6 +10,7 @@ export class Player {
     this.fading = new Set(); // 淡出中的舊曲目
     this.effects = new Map(); // 播放中的音效 → 檔名
     this.tracks = []; // BGM 清單，供上一首／下一首使用
+    this.revision = 0;
     this.last = null; // 停止後仍記得位置
     this.buffers = new Map();
   }
@@ -23,6 +23,24 @@ export class Player {
       volume: this.volume,
       effects: [...new Set(this.effects.values())],
     };
+  }
+
+  url(kind, file) {
+    return `/media/${kind}/${encodeURIComponent(file)}?r=${this.revision}`;
+  }
+
+  /** 劇本切換時停止播放；同一劇本更新檔案時只清掉已載入的音效。 */
+  setScript({ script, revision, library }) {
+    this.tracks = library.bgm;
+    if (script !== this.script) {
+      if (this.ctx && this.script !== undefined) this.stopAll();
+      this.last = null;
+      this.buffers.clear();
+    } else if (revision !== this.revision) this.buffers.clear();
+    const changed = script !== this.script;
+    this.script = script;
+    this.revision = revision;
+    if (changed) this.onChange();
   }
 
   /** 必須由使用者點擊觸發，瀏覽器才允許發出聲音。 */
@@ -77,7 +95,7 @@ export class Player {
 
   async play(file) {
     this.last = file;
-    const audio = new Audio(url('bgm', file));
+    const audio = new Audio(this.url('bgm', file));
     audio.loop = true;
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
@@ -126,7 +144,7 @@ export class Player {
 
   loadEffect(file) {
     if (!this.buffers.has(file)) {
-      const loading = fetch(url('sfx', file))
+      const loading = fetch(this.url('sfx', file))
         .then((r) => { if (!r.ok) throw new Error(r.statusText); return r.arrayBuffer(); })
         .then((data) => this.ctx.decodeAudioData(data));
       loading.catch(() => this.buffers.delete(file));
