@@ -34,7 +34,7 @@ figcaption { margin-top: 6px; font-size: 14px; } figcaption button { margin-left
 #viewer { overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; background: #0e1014; }
 .page { background: #fff; margin: 0 auto 8px; color: #333; } .page canvas { display: block; width: 100%; height: 100%; }
 .dark-page .page { filter: invert(1) hue-rotate(180deg) brightness(.9); }
-.text { font-family: inherit; white-space: pre-wrap; max-width: 46em; margin: 0 auto; padding: 16px; background: #fff; color: #222; line-height: 1.8; } .dark-page .text { background: #16181d; color: #d8dbe2; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 46em; margin: 0 auto; padding: 16px; background: #fff; color: #222; line-height: 1.8; } .dark-page .text { background: #16181d; color: #d8dbe2; }
 .gm aside { overflow-y: auto; padding: 8px; display: grid; gap: 8px; align-content: start; border-left: 1px solid var(--line); } .gm aside.offline { opacity: .55; }
 .feedback { font-size: 13px; color: var(--dim); }
 @media (max-width: 700px) { .gm { grid-template: auto minmax(0, 45%) minmax(0, 1fr) / minmax(0, 1fr); } .gm aside { border: 0; border-top: 1px solid var(--line); } }
@@ -44,3 +44,6 @@ figcaption { margin-top: 6px; font-size: 14px; } figcaption button { margin-left
 .script { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); } .script span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .script small { display: block; color: var(--dim); } .script progress { width: 100%; }
 #scripts { margin-top: 10px; max-height: 420px; overflow-y: auto; } #cloud-setup { display: flex; flex-wrap: wrap; gap: 8px; } #cloud-setup button { overflow-wrap: anywhere; } #cloud-path, #scripts-dir { overflow-wrap: anywhere; }
 .host #library, .host #controls { grid-row: span 2; }
+.text h2, .text h3, .text h4 { color: inherit; margin: 0; padding: .7em 0 .3em; line-height: 1.4; } .text h2 { font-size: 1.5em; border-bottom: 2px solid #58b98d; } .text h3 { font-size: 1.25em; } .text h4 { font-size: 1.1em; }
+.text .blank { height: .9em; } .text .item { padding-left: 1.4em; } .text .item::before { content: "•"; float: left; margin-left: -1em; } .text .quote { border-left: 4px solid #58b98d; padding-left: .8em; opacity: .85; }
+.text mark { background: #ffe58a; color: #222; padding: 0 .15em; border-radius: 3px; } .text hr { border: 0; border-top: 1px solid #8886; margin: 1em 0; }

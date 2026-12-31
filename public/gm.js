@@ -3,7 +3,18 @@ import { createControls, createRoster } from './controls.js';
 import { Viewer } from './viewer.js';
 
 const $ = (id) => document.getElementById(id);
-const viewer = new Viewer($('viewer'), (text) => { $('page').textContent = text; });
+let chapters = null;
+function showChapters(headings, active) {
+  if (headings !== chapters) { // 捲動時只更新目前章節，不重建選單
+    chapters = headings;
+    $('chapter').hidden = !headings.length;
+    $('chapter').replaceChildren(el('option', { value: -1, textContent: '章節', disabled: true }),
+      ...headings.map((h, i) => el('option', { value: i, textContent: `${'　'.repeat(h.level - 1)}${h.title}` })));
+  }
+  $('chapter').value = active;
+}
+const viewer = new Viewer($('viewer'), (text) => { $('page').textContent = text; }, showChapters);
+$('chapter').onchange = () => viewer.goTo(chapters[$('chapter').value].index);
 let listed = '';
 let state = {};
 

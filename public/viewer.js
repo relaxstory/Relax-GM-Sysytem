@@ -1,5 +1,6 @@
 // 手冊閱讀器：連續捲動，只繪製附近的頁面，離開後釋放記憶體（iPad 必要）。
 import { el } from './connection.js';
+import { decodeText, renderText } from './text.js';
 
 const MAX_PIXELS = 5_000_000;
 let pdfjs;
@@ -10,7 +11,8 @@ async function loadPdfjs() {
 }
 
 export class Viewer {
-  constructor(root, onPage) {
+  constructor(root, onPage, onChapters) {
+    this.onChapters = onChapters; // (章節清單, 目前章節的位置)
     this.root = root;
     this.onPage = onPage;
     this.zoom = 1;
@@ -33,7 +35,9 @@ export class Viewer {
     const opening = this.opening = {};
     this.pages = [];
     this.current = null;
+    this.text = null;
     this.onPage('');
+    this.onChapters([], -1);
     if (!file) return this.message('請把手冊（PDF 或 TXT）放進劇本資料夾的 manual');
     this.message('載入中…');
     const url = `/media/manual/${encodeURIComponent(file)}?r=${revision}`;
@@ -41,11 +45,12 @@ export class Viewer {
       if (!/\.pdf$/i.test(file)) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(response.statusText);
-        const text = await response.text();
+        const { root, headings } = renderText(decodeText(await response.arrayBuffer()));
         if (this.opening !== opening) return;
-        this.root.replaceChildren(el('pre', { className: 'text', textContent: text }));
+        this.root.replaceChildren(root);
+        this.text = { root, headings };
+        this.current = Number(localStorage.getItem(this.key)) || 0; // 最上方的段落，縮放後位置仍正確
         this.layout();
-        this.root.scrollTop = Number(localStorage.getItem(this.key)) || 0;
         return;
       }
       const { getDocument } = await loadPdfjs();
@@ -82,6 +87,13 @@ export class Viewer {
     this.layout();
   }
 
+  goTo(index) {
+    const blocks = this.text.root.children;
+    const block = blocks[Math.min(index, blocks.length - 1)];
+    if (block) this.root.scrollTop = block.offsetTop - this.root.offsetTop;
+    this.track();
+  }
+
   size(page) {
     const width = Math.max(100, this.root.clientWidth - 16) * this.zoom;
     page.box.style.width = `${width}px`;
@@ -89,8 +101,11 @@ export class Viewer {
   }
 
   layout() {
-    const text = this.root.querySelector('pre');
-    if (text) { text.style.fontSize = `${18 * this.zoom}px`; return; }
+    if (this.text) {
+      this.text.root.style.fontSize = `${18 * this.zoom}px`;
+      this.goTo(this.current);
+      return;
+    }
     if (!this.pages.length) return;
     this.observer?.disconnect();
     for (const page of this.pages) { this.release(page); this.size(page); }
@@ -149,10 +164,24 @@ export class Viewer {
 
   track() {
     if (!this.file) return;
-    if (!this.pages.length) {
-      if (this.root.querySelector('pre')) localStorage.setItem(this.key, Math.round(this.root.scrollTop));
+    if (this.text) {
+      const blocks = this.text.root.children;
+      const top = this.root.scrollTop + this.root.offsetTop + 1;
+      let low = 0;
+      let high = blocks.length - 1;
+      while (low < high) { // 找出最後一個起點在畫面頂端以上的段落
+        const middle = Math.ceil((low + high) / 2);
+        if (blocks[middle].offsetTop <= top) low = middle; else high = middle - 1;
+      }
+      this.current = low;
+      localStorage.setItem(this.key, low);
+      const { headings } = this.text;
+      this.onChapters(headings, headings.findLastIndex((h) => h.index <= low));
+      const range = this.root.scrollHeight - this.root.clientHeight;
+      this.onPage(`${range > 0 ? Math.round((this.root.scrollTop / range) * 100) : 100}%`);
       return;
     }
+    if (!this.pages.length) return;
     const middle = this.root.scrollTop + this.root.offsetTop + this.root.clientHeight / 2;
     const page = this.pages.findLast((p) => p.box.offsetTop <= middle) ?? this.pages[0];
     this.current = page.number;
