@@ -79,6 +79,7 @@ const connection = connect('player', {
   },
 });
 
+$('reload').onclick = () => location.reload();
 $('name').oninput = () => clearTimeout(timer);
 $('join').onsubmit = (event) => {
   event.preventDefault();

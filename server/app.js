@@ -11,6 +11,7 @@ import { KINDS, scanLibrary, validName } from './library.js';
 import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
 import { DEFAULT_SCRIPT, ROOT } from './paths.js';
+import { createPolling } from './poll.js';
 import { dedicated, overlaps, relocate } from './relocate.js';
 import { deleteLocal, download, findLibraries, inspectLocal, listCloud } from './sync.js';
 
@@ -329,9 +330,10 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   }
 
   async function handle(req, res) {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, '不支援的操作');
     const url = new URL(req.url, 'http://x');
     const pathname = decodeURIComponent(url.pathname);
+    if (req.method === 'POST' && pathname === '/poll') return polling.handle(req, res);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, '不支援的操作');
 
     if (pathname === '/') return sendFile(req, res, path.join(PUBLIC_DIR, 'player.html'));
     if (pathname === '/host') {
@@ -390,6 +392,9 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
     if (!allowed) return reject();
     wss.handleUpgrade(req, socket, head, (ws) => onConnect(ws, role));
   });
+
+  // 主機畫面在筆電本機開啟，不需要備用連線
+  const polling = createPolling({ onConnect, allowed: (req, role) => role === 'player' || (role === 'gm' && isGm(req)) });
 
   function onConnect(ws, role) {
     const client = { ws, role };
@@ -527,6 +532,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
       job?.abort?.abort();
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();
+      polling.close();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     },

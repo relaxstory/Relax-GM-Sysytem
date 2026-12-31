@@ -269,3 +269,30 @@ test('掃描器視窗關閉後遺失識別碼，用相同名字可以接續', as
   safari.send({ t: 'join', key: b, name: '' });
   assert.equal((await safari.until((m) => m.joined)).name, '小明');
 });
+
+test('WebSocket 連不上時的備用連線：權限相同，關閉後會離線', async () => {
+  const post = async (body, headers = {}) => {
+    const response = await fetch(`http://127.0.0.1:${port}/poll`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    return { status: response.status, ...await response.json() };
+  };
+  assert.equal((await post({ role: 'host' })).status, 403);
+  assert.equal((await post({ role: 'player' }, { 'Content-Type': 'text/plain' })).status, 403);
+  assert.equal((await post({ session: 'x' })).status, 410);
+
+  const gm = open('gm', gmCookie());
+  await gm.ready;
+  const { session } = await post({ role: 'player' });
+  assert.deepEqual((await post({ session })).messages.map((m) => m.t), ['hello', 'player']);
+  const waiting = post({ session });
+  await post({ session, message: { t: 'join', key: 'd'.repeat(32), name: '備用' } });
+  assert.equal((await waiting).messages.at(-1).name, '備用');
+  await post({ session, message: { t: 'nextRound' } }); // 玩家不能操作 GM 功能
+  const aborter = new AbortController();
+  const left = fetch(`http://127.0.0.1:${port}/poll`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session }), signal: aborter.signal }).catch(() => {});
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  aborter.abort();
+  await left;
+  await new Promise((resolve) => { setTimeout(resolve, 4200); });
+  assert.equal((await post({ session })).status, 410);
+  await gm.until((m) => m.t === 'state' && m.players.some((p) => p.name === '備用' && !p.online));
+});

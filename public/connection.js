@@ -1,22 +1,67 @@
 // 三種畫面共用的連線：自動重連、偵測斷線、估算伺服器時間。
 const PING_MS = 2000;
 const STALE_MS = 6000;
+const HELLO_MS = 2500; // 超過就換另一種連線方式
+
+/** 備用連線，介面與 WebSocket 相同。用於 WebSocket 連不上的內建瀏覽器。 */
+class PollSocket {
+  readyState = WebSocket.CONNECTING;
+  sending = Promise.resolve();
+  aborter = new AbortController();
+
+  constructor(role) { this.run(role).catch(() => this.end()); }
+
+  async post(body) {
+    const response = await fetch('/poll', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal: this.aborter.signal,
+    });
+    if (!response.ok) throw new Error(response.status);
+    return response.json();
+  }
+
+  async run(role) {
+    this.session = (await this.post({ role })).session;
+    this.readyState = WebSocket.OPEN;
+    while (this.readyState === WebSocket.OPEN) {
+      const { messages } = await this.post({ session: this.session });
+      for (const m of messages) this.onmessage?.({ data: JSON.stringify(m) });
+    }
+  }
+
+  send(text) {
+    this.sending = this.sending.then(() => this.post({ session: this.session, message: JSON.parse(text) })).catch(() => this.end());
+  }
+
+  end() {
+    if (this.readyState === WebSocket.CLOSED) return;
+    this.readyState = WebSocket.CLOSED;
+    this.aborter.abort();
+    this.onclose?.();
+  }
+
+  close() { this.end(); }
+}
 
 export function connect(role, { onMessage, onStatus }) {
+  let greeted = false, usePolling = false, helloTimer;
   let ws, lastSeen, offset = 0, latency = null, stopped = false, retry, nextCommand = 1;
   const waiting = new Map();
 
   function open() {
     clearTimeout(retry);
     if (stopped) return;
-    const socket = new WebSocket(`ws://${location.host}/ws?role=${role}`);
+    const socket = usePolling ? new PollSocket(role) : new WebSocket(`ws://${location.host}/ws?role=${role}`);
     ws = socket;
+    greeted = false;
+    clearTimeout(helloTimer);
+    helloTimer = setTimeout(() => { if (socket === ws && !greeted) lost(); }, HELLO_MS);
     lastSeen = Date.now();
     socket.onmessage = (event) => {
       if (socket !== ws) return;
       lastSeen = Date.now();
       const m = JSON.parse(event.data);
       if (m.t === 'hello') {
+        greeted = true;
         offset = m.now - Date.now();
         onStatus?.({ online: true, latency });
       } else if (m.t === 'pong') {
@@ -39,6 +84,7 @@ export function connect(role, { onMessage, onStatus }) {
   function lost() {
     const old = ws;
     ws = null;
+    if (role !== 'host' && old && !greeted) usePolling = !usePolling;
     old?.close();
     onStatus?.({ online: false });
     clearTimeout(retry);
@@ -58,6 +104,8 @@ export function connect(role, { onMessage, onStatus }) {
     if (document.hidden || stopped) return;
     if (!ready() || Date.now() - lastSeen > STALE_MS) { if (ws) lost(); open(); }
   });
+  // 從瀏覽器快取還原的頁面，原本的連線已失效
+  addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
   open();
 
   return {
