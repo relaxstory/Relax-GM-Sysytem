@@ -22,7 +22,7 @@ const localInfo = (file) => {
 };
 
 /** 資料夾本身就是一個劇本時（例如只分享到單一劇本），也當成劇本庫使用。 */
-async function scriptDirs(libraryPath) {
+export async function scriptDirs(libraryPath) {
   const entries = (await readdir(libraryPath, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith('.'));
   if (entries.some((e) => KINDS.includes(e.name.toLowerCase()))) return [{ name: path.basename(libraryPath), dir: libraryPath }];
   return entries.map((e) => ({ name: e.name, dir: path.join(libraryPath, e.name) }));

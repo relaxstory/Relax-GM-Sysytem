@@ -1,7 +1,7 @@
 // 手冊閱讀器：連續捲動，只繪製附近的頁面，離開後釋放記憶體（iPad 必要）。
 import { el } from './connection.js';
 import { findChapters } from './pdf-chapters.js';
-import { decodeText, renderText } from './text.js';
+import { decodeText, findImage, renderText } from './text.js';
 
 const MAX_PIXELS = 5_000_000;
 const PRELOAD_LIMIT = 150 * 1024 * 1024; // 更大的檔案只讀附近頁面，避免 iPad 記憶體不足
@@ -52,7 +52,7 @@ export class Viewer {
           tracks: library,
           run,
           imageUrl: (name) => {
-            const match = library.images.find((i) => i.normalize().toLowerCase() === name.normalize().toLowerCase());
+            const match = findImage(name, library.images);
             return match && `/media/images/${encodeURIComponent(match)}?r=${revision}`;
           },
         });

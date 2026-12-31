@@ -94,15 +94,17 @@ export async function update({ root = ROOT, fetch = globalThis.fetch, log = cons
   }
 }
 
-async function isRunning() {
-  const port = Number(process.env.PORT) || 3000;
-  const page = await fetch(`http://localhost:${port}/host`, { signal: AbortSignal.timeout(2000) }).then((r) => r.text()).catch(() => '');
-  return page.includes('GM 帶場系統');
+async function isRunning(port, page, title) {
+  const html = await fetch(`http://localhost:${port}${page}`, { signal: AbortSignal.timeout(2000) }).then((r) => r.text()).catch(() => '');
+  return html.includes(title);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (await isRunning()) throw new Error('系統正在執行，請先關閉帶場用的黑色視窗再更新');
+    const [app, editor] = await Promise.all([
+      isRunning(Number(process.env.PORT) || 3000, '/host', 'GM 帶場系統'), isRunning(Number(process.env.EDITOR_PORT) || 3100, '/', '手冊編輯器')]);
+    if (editor) throw new Error('手冊編輯器正在執行，請先存檔並關閉編輯器的黑色視窗再更新');
+    if (app) throw new Error('系統正在執行，請先關閉帶場用的黑色視窗再更新');
     await update();
   } catch (error) {
     console.error(`\n更新失敗：${error.message}`);

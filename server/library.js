@@ -7,6 +7,9 @@ const EXTENSIONS = { bgm: AUDIO, sfx: AUDIO, manual: ['.pdf', '.txt', '.md'], im
 export const KINDS = Object.keys(EXTENSIONS);
 const SYSTEM_FILES = /^(\.|~\$|desktop\.ini$|thumbs\.db$)/i;
 
+/** 可以當作資料夾或檔案名稱（以 Windows 的限制為準）。 */
+export const validName = (name) => !!name && !/[\\/:*?"<>|\x00-\x1f]|^\.|[. ]$/.test(name) && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name);
+
 async function scan(dir) {
   const library = {};
   const skipped = [];

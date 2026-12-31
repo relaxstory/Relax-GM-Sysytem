@@ -20,6 +20,8 @@ const MODULES = {
   secret: '保密 機密 机密', answer: '答案 解答 真相', give: '發放 发放 線索 线索 道具', time: '時間 时间',
   bgm: 'BGM 音樂 音乐', sfx: '音效 SFX', image: '圖 图 圖片 图片',
 };
+export const isStop = (text) => /^(停|停止|stop)$/i.test(text);
+export const MODULE_NAMES = Object.values(MODULES).flatMap((names) => names.split(' '));
 const MODULE_KIND = new Map(Object.entries(MODULES).flatMap(([kind, names]) => names.split(' ').map((name) => [name.toLowerCase(), kind])));
 const MODULE = /^\s*(?:【\s*([^】：:]+?)\s*(?:[：:]\s*([^】]*?)\s*)?】|\[\s*([^\]：:]+?)\s*\])\s*[：:]?\s*(.*)$/;
 const SINGLE_LINE = ['bgm', 'sfx', 'time'];
@@ -58,7 +60,7 @@ function imageName(value) {
 export function parseText(text) {
   const blocks = [];
   let open = null;
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const [line, raw] of text.replace(/\r\n?/g, '\n').split('\n').entries()) {
     const module = parseModule(raw);
     const block = module ?? parseLine(raw);
     if (!module && open && ['line', 'item', 'quote'].includes(block.type)) {
@@ -74,7 +76,7 @@ export function parseText(text) {
         open = module;
       }
     }
-    blocks.push(block);
+    blocks.push({ ...block, line }); // 原文的行號，編輯器用來對照
   }
   return blocks;
 }
@@ -101,7 +103,7 @@ export function parseInline(text) {
   });
 }
 
-const plain = (text) => parseInline(text).map((p) => p.text).join('');
+export const plain = (text) => parseInline(text).map((p) => p.text).join('');
 
 function appendInline(node, text) {
   for (const part of parseInline(text)) {
@@ -118,7 +120,7 @@ function renderModule({ kind, label, text, note, lines }, tracks, run) {
   const body = make('div', 'body');
   node.append(body);
   if (kind === 'bgm' || kind === 'sfx') {
-    const stop = /^(停|停止|stop)$/i.test(text);
+    const stop = isStop(text);
     const file = stop ? null : findTrack(text, tracks[kind]);
     if (stop || file) {
       const button = make('button', '', stop ? `■ 停止${kind === 'bgm' ? ' BGM' : '音效'}` : `▶ ${text}`);
@@ -137,27 +139,26 @@ function renderModule({ kind, label, text, note, lines }, tracks, run) {
 }
 
 /** 一律以 textContent 建立內容，手冊裡的 HTML 只會當成文字顯示。 */
-export function renderText(text, { imageUrl = () => null, tracks = { bgm: [], sfx: [] }, run } = {}) {
+export function renderBlock(block, { imageUrl = () => null, tracks = { bgm: [], sfx: [] }, run } = {}) {
+  if (block.type === 'module') return renderModule(block, tracks, run);
+  const node = document.createElement(block.type === 'heading' ? `h${block.level + 1}` : block.type === 'rule' ? 'hr' : 'div');
+  if (!['heading', 'rule'].includes(block.type)) node.className = block.type;
+  if (block.type === 'image') {
+    const url = imageUrl(block.text);
+    if (url) node.append(Object.assign(document.createElement('img'), { decoding: 'async', alt: block.text, src: url }));
+    else node.textContent = `（找不到附圖：${block.text}）`;
+  } else appendInline(node, block.text);
+  return node;
+}
+
+export function renderText(text, options) {
   const root = document.createElement('article');
   root.className = 'text';
-  const headings = [];
-  for (const block of parseText(text)) {
-    if (block.type === 'module') {
-      root.append(renderModule(block, tracks, run));
-      continue;
-    }
-    const node = document.createElement(block.type === 'heading' ? `h${block.level + 1}` : block.type === 'rule' ? 'hr' : 'div');
-    if (!['heading', 'rule'].includes(block.type)) node.className = block.type;
-    if (block.type === 'image') {
-      const url = imageUrl(block.text);
-      if (url) node.append(Object.assign(document.createElement('img'), { decoding: 'async', alt: block.text, src: url }));
-      else node.textContent = `（找不到附圖：${block.text}）`;
-      root.append(node);
-      continue;
-    }
-    appendInline(node, block.text);
-    if (block.type === 'heading') headings.push({ level: block.level, title: plain(block.text), index: root.children.length });
-    root.append(node);
-  }
+  const blocks = parseText(text);
+  root.append(...blocks.map((block) => renderBlock(block, options)));
+  const headings = blocks.flatMap((b, index) => (b.type === 'heading' ? [{ level: b.level, title: plain(b.text), index }] : []));
   return { root, headings };
 }
+
+/** 附圖檔名比對，不分大小寫。 */
+export const findImage = (name, images) => images.find((i) => i.normalize().toLowerCase() === name.normalize().toLowerCase());

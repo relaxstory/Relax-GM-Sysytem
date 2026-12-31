@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手冊編輯器</title>
+<link rel="stylesheet" href="/static/style.css">
+<body class="editor">
+<header>
+  <select id="script" aria-label="劇本"></select>
+  <select id="manual" aria-label="手冊"></select>
+  <button id="save" class="active" title="Ctrl+S">儲存</button>
+  <button id="new-manual">新增手冊</button>
+  <button id="save-as">另存新檔</button>
+  <select id="backups" aria-label="舊版本"></select>
+  <span id="status" class="status" role="status"></span>
+  <button id="new-script">新增劇本</button>
+  <button id="folder">開啟資料夾</button>
+  <button id="refresh" title="加入音樂或圖片後，按這裡更新清單">更新清單</button>
+  <button id="library">劇本庫位置</button>
+</header>
+<nav id="tools" aria-label="插入模組"></nav>
+<textarea id="text" spellcheck="false" aria-label="手冊內容" disabled></textarea>
+<div id="viewer"></div>
+<footer id="issues"></footer>
+<script type="module" src="/static/editor.js"></script>
+</body>
+</html>

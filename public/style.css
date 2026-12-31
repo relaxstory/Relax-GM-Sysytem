@@ -58,3 +58,17 @@ dialog.zoom { width: 100vw; height: 100dvh; max-width: none; max-height: none; p
 .dark-page .text .module { --c: #9aa4b5; } .dark-page .text .say { --c: #58b98d; } .dark-page .text .ask { --c: #62aeea; } .dark-page .text .warn { --c: #ffb454; } .dark-page .text .secret { --c: #ff7a7a; } .dark-page .text .answer { --c: #c39af0; } .dark-page .text .give { --c: #4fc3cf; } .dark-page .text .bgm, .dark-page .text .sfx { --c: #ee8abf; }
 .text .module button { background: var(--c); color: #fff; border-color: transparent; min-height: 44px; font-size: 1em; } .text .module small { margin-left: .8em; opacity: .8; } .text .missing { color: #cc3b3b; } .dark-page .text .missing { color: #ff7a7a; }
 .dark-page .text .module button { color: #16181d; }
+
+.editor { height: 100vh; display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; }
+.editor header, .editor nav, .editor footer { grid-column: 1 / -1; } .editor header, .editor nav { gap: 6px; } .editor header select { max-width: 220px; }
+.editor button, .editor select { min-height: 36px; padding: 4px 10px; font-size: 15px; }
+.editor nav { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); } .editor nav select { width: 110px; }
+.editor textarea { resize: none; border: 0; border-right: 1px solid var(--line); padding: 16px; background: var(--bg); color: var(--text); font: 17px/1.8 system-ui, "Microsoft JhengHei", sans-serif; outline: none; }
+.editor textarea:disabled { opacity: .4; } .editor .text { font-size: 17px; min-height: 100%; } .editor .text > .current { outline: 2px solid #58b98d; outline-offset: 2px; } .editor .text .image img { cursor: pointer; max-height: 50vh; } .editor .text .image { min-height: 2em; }
+.editor footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-height: 110px; overflow-y: auto; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--line); font-size: 14px; } .editor footer button { min-height: 30px; font-size: 14px; color: var(--warn); }
+.editor dialog button { min-height: 44px; }
+
+.gm.phone { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); } .phone header { flex-wrap: nowrap; }
+.phone #viewer, .phone #manual, .phone #chapter, .phone #zoom-in, .phone #zoom-out, .phone #dark, .phone #page, .phone #roster { display: none; }
+.phone #script { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .phone #status { white-space: nowrap; } .phone #mode { flex: none; font-size: 14px; padding: 6px 10px; }
+.phone aside { border: 0 !important; padding: 8px 8px calc(16px + env(safe-area-inset-bottom)); } .phone .transport button { min-height: 56px; font-size: 16px; } .phone .track button, .phone .volume input { min-height: 52px; }

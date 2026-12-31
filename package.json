@@ -6,6 +6,7 @@
   "description": "劇本殺 GM 帶場系統（連線與遙控驗證版）",
   "scripts": {
     "start": "node server/index.js",
+    "editor": "node server/editor.js",
     "update": "node server/update.js",
     "test": "node --test"
   },

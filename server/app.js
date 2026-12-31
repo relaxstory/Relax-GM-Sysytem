@@ -1,13 +1,13 @@
 import http from 'node:http';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import QRCode from 'qrcode';
 import { WebSocketServer } from 'ws';
 import { readJson, writeJson } from './files.js';
-import { KINDS, scanLibrary } from './library.js';
+import { isLocal, openFolder, sendFile, sendText, sendWithin } from './http.js';
+import { KINDS, scanLibrary, validName } from './library.js';
 import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
 import { DEFAULT_SCRIPT, ROOT } from './paths.js';
@@ -16,15 +16,6 @@ import { deleteLocal, download, findLibraries, inspectLocal, listCloud } from '.
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PDFJS_DIR = path.join(ROOT, 'node_modules', 'pdfjs-dist');
-
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
-  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg', '.flac': 'audio/flac',
-  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif',
-};
 
 const COMMAND_MAX_AGE_MS = 3000; // 超過就丟棄，避免斷線重連後音樂突然播放
 const HEARTBEAT_MS = 5000;
@@ -37,11 +28,6 @@ function readVersion() {
     const { sha, date } = JSON.parse(readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
     return `${date?.slice(0, 10) ?? ''} ${sha.slice(0, 7)}`.trim();
   } catch { return null; }
-}
-
-function openFolder(dir) {
-  const command = { win32: 'explorer.exe', darwin: 'open' }[process.platform];
-  if (command) spawn(command, [dir], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
 function loadToken(dataDir) {
@@ -79,11 +65,6 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   let nextId = 1;
 
   // ---------- 權限 ----------
-  // 本機頁面同時檢查來源位址與 Host，避免惡意網站以 DNS rebinding 冒充本機。
-  const isLocal = (req) =>
-    /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress ?? '') &&
-    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '');
-
   const isToken = (value) =>
     typeof value === 'string' && value.length === gmToken.length &&
     timingSafeEqual(Buffer.from(value.padEnd(32).slice(0, 32), 'latin1'), Buffer.from(gmToken));
@@ -284,8 +265,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
 
   async function createScript(value) {
     const name = String(value ?? '').trim().slice(0, 60);
-    const invalid = !name || /[\\/:*?"<>|\x00-\x1f]|^\.|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name);
-    if (invalid) cloud.error = '劇本名稱不能空白，也不能包含 \\ / : * ? " < > |';
+    if (!validName(name)) cloud.error = '劇本名稱不能空白，也不能包含 \\ / : * ? " < > |';
     else if (existsSync(path.join(scriptsDir, name))) cloud.error = `已經有「${name}」這個劇本`;
     else {
       mkdirSync(path.join(scriptsDir, name));
@@ -337,50 +317,6 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   }
 
   // ---------- HTTP ----------
-  async function sendFile(req, res, file, headers = {}) {
-    const info = await stat(file).catch(() => null);
-    if (!info?.isFile()) return sendText(res, 404, '找不到檔案');
-    const base = {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...headers,
-    };
-    let start = 0;
-    let end = info.size - 1;
-    let status = 200;
-    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
-    if (range && (range[1] || range[2])) {
-      if (range[1]) {
-        start = Number(range[1]);
-        if (range[2]) end = Math.min(end, Number(range[2]));
-      } else {
-        start = Math.max(0, info.size - Number(range[2]));
-      }
-      if (start > end) {
-        res.writeHead(416, { 'Content-Range': `bytes */${info.size}` });
-        return res.end();
-      }
-      status = 206;
-      base['Content-Range'] = `bytes ${start}-${end}/${info.size}`;
-    }
-    res.writeHead(status, { ...base, 'Content-Length': info.size ? end - start + 1 : 0 });
-    if (req.method === 'HEAD' || !info.size) return res.end();
-    const stream = createReadStream(file, { start, end });
-    stream.on('error', () => res.destroy());
-    res.on('close', () => stream.destroy());
-    stream.pipe(res);
-  }
-
-  function sendText(res, status, text) {
-    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
-    res.end(text);
-  }
-
-  function sendWithin(req, res, baseDir, relative) {
-    const file = path.resolve(baseDir, relative);
-    if (!file.startsWith(baseDir + path.sep)) return sendText(res, 404, '找不到檔案');
-    return sendFile(req, res, file);
-  }
-
   async function hostInfo() {
     const port = server.address().port;
     const addresses = await Promise.all(listAddresses().map(async ({ name, address }) => {

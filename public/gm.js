@@ -52,11 +52,29 @@ const saveNote = async (file, text) => report(await connection.request('note', {
 const renderControls = createControls($('controls'), run, saveNote);
 const renderRoster = createRoster($('roster'), (m) => connection.send(m));
 
+// 平板模式：手冊＋全部功能；手機模式：只有音控，也不下載手冊。
+// 依螢幕大小自動選擇，按鈕切換後記住這台裝置的選擇。
+const small = matchMedia('(max-width: 600px), (max-height: 500px)');
+let phone = null;
+function applyMode() {
+  const chosen = localStorage.getItem('mode');
+  const next = chosen ? chosen === 'phone' : small.matches;
+  if (next === phone) return;
+  phone = next;
+  document.body.classList.toggle('phone', phone);
+  $('mode').textContent = phone ? '平板模式' : '手機模式';
+  if (state.script) openManual(true);
+}
+
 function openManual(force) {
+  if (phone) return viewer.open(null, { force: true });
   const file = $('manual').value;
   if (file) localStorage.setItem(`manual:${state.script}`, file);
   viewer.open(file, { key: `${state.script}/${file}`, revision: state.revision, force, library: state.library, run });
 }
+$('mode').onclick = () => { localStorage.setItem('mode', phone ? 'tablet' : 'phone'); applyMode(); };
+small.addEventListener('change', applyMode);
+applyMode();
 $('manual').onchange = () => openManual(false);
 $('zoom-in').onclick = () => viewer.zoomBy(1.2);
 $('zoom-out').onclick = () => viewer.zoomBy(1 / 1.2);
