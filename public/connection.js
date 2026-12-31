@@ -92,7 +92,7 @@ export function el(tag, props = {}, ...children) {
  */
 export function ask(title, { value, maxLength, ok = '確定' } = {}) {
   return new Promise((resolve) => {
-    const input = value === undefined ? null : el('input', { value, maxLength, autocomplete: 'off', enterKeyHint: 'done' });
+    const input = value === undefined ? null : el('input', { value, ...(maxLength && { maxLength }), autocomplete: 'off', enterKeyHint: 'done' });
     const dialog = el('dialog', {}, el('form', { method: 'dialog' },
       el('p', { textContent: title }), ...(input ? [input] : []),
       el('div', { className: 'row' },
