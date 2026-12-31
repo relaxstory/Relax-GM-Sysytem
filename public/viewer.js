@@ -1,8 +1,10 @@
 // 手冊閱讀器：連續捲動，只繪製附近的頁面，離開後釋放記憶體（iPad 必要）。
 import { el } from './connection.js';
+import { findChapters } from './pdf-chapters.js';
 import { decodeText, renderText } from './text.js';
 
 const MAX_PIXELS = 5_000_000;
+const PRELOAD_LIMIT = 150 * 1024 * 1024; // 更大的檔案只讀附近頁面，避免 iPad 記憶體不足
 let pdfjs;
 async function loadPdfjs() {
   pdfjs ??= await import('/pdfjs/legacy/build/pdf.min.mjs');
@@ -36,6 +38,7 @@ export class Viewer {
     this.pages = [];
     this.current = null;
     this.text = null;
+    this.chapters = [];
     this.onPage('');
     this.onChapters([], -1);
     if (!file) return this.message('請把手冊（PDF 或 TXT）放進劇本資料夾的 manual');
@@ -48,16 +51,20 @@ export class Viewer {
         const { root, headings } = renderText(decodeText(await response.arrayBuffer()));
         if (this.opening !== opening) return;
         this.root.replaceChildren(root);
-        this.text = { root, headings };
+        this.text = { root };
+        this.chapters = headings;
         this.current = Number(localStorage.getItem(this.key)) || 0; // 最上方的段落，縮放後位置仍正確
         this.layout();
         return;
       }
       const { getDocument } = await loadPdfjs();
       if (this.opening !== opening) return;
+      const size = Number((await fetch(url, { method: 'HEAD' })).headers.get('Content-Length'));
+      if (this.opening !== opening) return;
+      // 目前的頁面優先，其餘在背景陸續載入，之後翻頁就不必等網路
       const task = getDocument({
         url, cMapUrl: '/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/pdfjs/standard_fonts/',
-        isEvalSupported: false, disableAutoFetch: true, disableStream: true,
+        isEvalSupported: false, disableStream: true, disableAutoFetch: !(size <= PRELOAD_LIMIT), rangeChunkSize: 262144,
       });
       this.task = task;
       const pdf = await task.promise;
@@ -70,6 +77,11 @@ export class Viewer {
       this.root.replaceChildren(...this.pages.map((p) => p.box));
       this.current = Math.min(pdf.numPages, Number(localStorage.getItem(this.key)) || 1);
       this.layout();
+      await new Promise((resolve) => { setTimeout(resolve, 800); }); // 先讓目前頁面顯示出來
+      const chapters = await findChapters(pdf, () => this.opening === opening).catch((error) => { console.error(error); return []; });
+      if (this.opening !== opening) return;
+      this.chapters = chapters;
+      this.track();
     } catch (error) {
       if (this.opening !== opening) return;
       console.error(error);
@@ -85,6 +97,13 @@ export class Viewer {
   zoomBy(factor) {
     this.zoom = Math.min(4, Math.max(0.5, this.zoom * factor));
     this.layout();
+  }
+
+  goToChapter({ page, top, index }) {
+    if (this.text) return this.goTo(index);
+    const { box } = this.pages[page - 1];
+    this.root.scrollTop = box.offsetTop - this.root.offsetTop + top * box.offsetHeight;
+    this.track();
   }
 
   goTo(index) {
@@ -117,7 +136,7 @@ export class Viewer {
         if (!page) continue;
         if (entry.isIntersecting) this.render(page); else this.release(page);
       }
-    }, { root: this.root, rootMargin: '100% 0px' });
+    }, { root: this.root, rootMargin: '150% 0px' });
     for (const page of this.pages) this.observer.observe(page.box);
     this.track();
   }
@@ -175,8 +194,7 @@ export class Viewer {
       }
       this.current = low;
       localStorage.setItem(this.key, low);
-      const { headings } = this.text;
-      this.onChapters(headings, headings.findLastIndex((h) => h.index <= low));
+      this.onChapters(this.chapters, this.chapters.findLastIndex((h) => h.index <= low));
       const range = this.root.scrollHeight - this.root.clientHeight;
       this.onPage(`${range > 0 ? Math.round((this.root.scrollTop / range) * 100) : 100}%`);
       return;
@@ -187,5 +205,10 @@ export class Viewer {
     this.current = page.number;
     this.onPage(`${page.number} / ${this.pages.length} 頁`);
     localStorage.setItem(this.key, page.number);
+    const line = this.root.scrollTop + this.root.offsetTop + 40;
+    this.onChapters(this.chapters, this.chapters.findLastIndex((h) => {
+      const { box } = this.pages[h.page - 1];
+      return box.offsetTop + h.top * box.offsetHeight <= line;
+    }));
   }
 }

@@ -47,3 +47,5 @@ figcaption { margin-top: 6px; font-size: 14px; } figcaption button { margin-left
 .text h2, .text h3, .text h4 { color: inherit; margin: 0; padding: .7em 0 .3em; line-height: 1.4; } .text h2 { font-size: 1.5em; border-bottom: 2px solid #58b98d; } .text h3 { font-size: 1.25em; } .text h4 { font-size: 1.1em; }
 .text .blank { height: .9em; } .text .item { padding-left: 1.4em; } .text .item::before { content: "•"; float: left; margin-left: -1em; } .text .quote { border-left: 4px solid #58b98d; padding-left: .8em; opacity: .85; }
 .text mark { background: #ffe58a; color: #222; padding: 0 .15em; border-radius: 3px; } .text hr { border: 0; border-top: 1px solid #8886; margin: 1em 0; }
+.page:empty::after { content: "載入中…"; display: block; padding: 40% 0; text-align: center; color: #999; }
+.gm #chapter { max-width: 32vw; }

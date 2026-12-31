@@ -14,7 +14,7 @@ function showChapters(headings, active) {
   $('chapter').value = active;
 }
 const viewer = new Viewer($('viewer'), (text) => { $('page').textContent = text; }, showChapters);
-$('chapter').onchange = () => viewer.goTo(chapters[$('chapter').value].index);
+$('chapter').onchange = () => viewer.goToChapter(chapters[$('chapter').value]);
 let listed = '';
 let state = {};
 
