@@ -42,5 +42,5 @@ figcaption { margin-top: 6px; font-size: 14px; } figcaption button { margin-left
 .player form, .player main { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; gap: 20px; max-width: 420px; margin: auto; padding: 24px; text-align: center; }
 .player #done { min-height: 180px; font-size: 32px; } .player #done:disabled { opacity: 1; } #count { font-size: 22px; margin: 0; }
 .script { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); } .script span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .script small { display: block; color: var(--dim); } .script progress { width: 100%; }
-#scripts { margin-top: 10px; max-height: 420px; overflow-y: auto; } #cloud-setup { display: flex; flex-wrap: wrap; gap: 8px; } #cloud-setup button { overflow-wrap: anywhere; } #cloud-path { overflow-wrap: anywhere; }
+#scripts { margin-top: 10px; max-height: 420px; overflow-y: auto; } #cloud-setup { display: flex; flex-wrap: wrap; gap: 8px; } #cloud-setup button { overflow-wrap: anywhere; } #cloud-path, #scripts-dir { overflow-wrap: anywhere; }
 .host #library, .host #controls { grid-row: span 2; }

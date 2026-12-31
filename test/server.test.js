@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rename, writeFile, rm } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -174,6 +174,38 @@ test('劇本庫：只有主機能操作；下載後切換劇本，手冊跟著�
   host.send({ t: 'deleteScript', name: '乙' });
   await host.until((m) => m.t === 'cloud' && !m.loading && m.entries[0]?.status === 'none');
   assert.deepEqual((await gm.until((m) => m.t === 'state' && m.scripts.length === 1)).scripts, ['甲']);
+  gm.ws.close();
+  host.ws.close();
+});
+
+test('更換存放位置：劇本一起搬過去，玩家與 GM 照常使用', async () => {
+  const gm = open('gm', gmCookie());
+  const host = open('host', localHost());
+  await Promise.all([gm.ready, host.ready]);
+  const start = await gm.until((m) => m.t === 'state' && m.library.manual.length);
+  host.send({ t: 'setScriptsDir', path: 'D槽' });
+  assert.match((await host.until((m) => m.t === 'cloud' && m.error)).error, /完整路徑/);
+  host.send({ t: 'setScriptsDir', path: path.join(dir, 'scripts/甲') });
+  assert.match((await host.until((m) => m.t === 'cloud' && m.error)).error, /裡面/);
+  await mkdir(path.join(dir, 'disk'));
+  host.send({ t: 'setScriptsDir', path: path.join(dir, 'disk') });
+  const target = path.join(dir, 'disk', 'RelaxGM劇本');
+  await host.until((m) => m.t === 'cloud' && m.scriptsDir === target && !m.job && !m.loading);
+  await gm.until((m) => m.t === 'state' && m.revision > start.revision && m.library.manual.length);
+  assert.equal((await get(`/media/manual/${encodeURIComponent('手冊.pdf')}`, { Host: LAN, Cookie: gmCookie().cookie })).body, 'secret');
+
+  // 重新啟動後沿用新位置；磁碟不見時退回預設位置並提示
+  const reopen = async () => {
+    const other = createApp({ scriptsDir: path.join(dir, 'scripts'), dataDir: path.join(dir, 'data') });
+    const otherPort = await other.listen(0);
+    const body = await (await fetch(`http://localhost:${otherPort}/api/host-info`)).json();
+    await other.close();
+    return body.scriptDir;
+  };
+  assert.equal(await reopen(), path.join(target, '甲'));
+  await rename(target, `${target}-拔除`);
+  assert.equal(path.dirname(await reopen()), path.join(dir, 'scripts'));
+  await rename(`${target}-拔除`, target);
   gm.ws.close();
   host.ws.close();
 });

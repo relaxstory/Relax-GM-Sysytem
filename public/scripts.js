@@ -29,7 +29,7 @@ export function createLibrary($, send) {
   function row(name) {
     const entry = cloud.entries.find((e) => e.name === name);
     const local = state.scripts.includes(name);
-    const job = cloud.job?.name === name ? cloud.job : null;
+    const job = cloud.job?.name === name && !cloud.job.moving ? cloud.job : null;
     const details = [];
     if (job) details.push(`下載中 ${size(job.done)} / ${size(job.total)}`);
     else if (entry) details.push(LABEL[entry.status], ...(entry.status === 'none' ? [size(entry.size)] : []));
@@ -43,7 +43,7 @@ export function createLibrary($, send) {
     }
     if (local) {
       const current = name === state.script;
-      actions.push(el('button', { textContent: current ? '使用中' : '使用', className: current ? 'active' : '', disabled: current, onclick: () => use(name) }));
+      actions.push(el('button', { textContent: current ? '使用中' : '使用', className: current ? 'active' : '', disabled: current || !!cloud.job?.moving, onclick: () => use(name) }));
       if (!current) actions.push(el('button', { textContent: '刪除', className: 'remove', disabled: !!cloud.job, onclick: () => discard(name) }));
     }
     const text = el('span', {}, name, el('small', { textContent: details.join('　') }));
@@ -65,6 +65,10 @@ export function createLibrary($, send) {
     const updates = cloud.entries.filter((e) => e.status === 'update').length;
     const checked = cloud.checkedAt && `上次檢查 ${new Date(cloud.checkedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })}，${updates ? `有 ${updates} 個劇本可以更新` : '沒有需要更新的劇本'}`;
     $('usage').textContent = [`筆電上 ${state.scripts.length} 個劇本，共佔用 ${size(used)}`, checked].filter(Boolean).join('　｜　');
+    $('scripts-dir').textContent = cloud.job?.moving
+      ? `正在搬移劇本 ${cloud.job.done} / ${cloud.job.total}，請勿關閉程式或拔除磁碟…`
+      : `存放位置：${cloud.scriptsDir ?? ''}`;
+    $('move-scripts').disabled = $('new-script').disabled = !!cloud.job;
     $('cloud-setup').replaceChildren(
       ...(cloud.path ? [] : cloud.suggestions.map((path) => el('button', { textContent: `使用 ${path}`, className: 'active', onclick: () => send({ t: 'setLibraryPath', path }) }))),
       el('button', { textContent: cloud.path ? '更換位置' : '輸入路徑', onclick: choosePath }),
@@ -77,6 +81,10 @@ export function createLibrary($, send) {
     if (path !== null) send({ t: 'setLibraryPath', path });
   }
 
+  $('move-scripts').onclick = async () => {
+    const path = await ask('要把劇本存在哪裡？例如 D:\\ 。系統會在裡面建立「RelaxGM劇本」資料夾，並把現有劇本搬過去。留空則改回預設位置。', { value: '', maxLength: 400, ok: '搬移' });
+    if (path !== null) send({ t: 'setScriptsDir', path });
+  };
   $('new-script').onclick = async () => {
     const name = await ask('新劇本的名稱', { value: '', maxLength: 60, ok: '建立' });
     if (name !== null) send({ t: 'createScript', name });

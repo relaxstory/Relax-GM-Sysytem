@@ -11,6 +11,7 @@ import { KINDS, scanLibrary } from './library.js';
 import { openNotes } from './notes.js';
 import { listAddresses } from './network.js';
 import { DEFAULT_SCRIPT, ROOT } from './paths.js';
+import { dedicated, overlaps, relocate } from './relocate.js';
 import { deleteLocal, download, findLibraries, inspectLocal, listCloud } from './sync.js';
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -54,11 +55,14 @@ function loadToken(dataDir) {
   return token;
 }
 
-export function createApp({ scriptsDir, dataDir }) {
+export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
   const gmToken = loadToken(dataDir);
   const version = readVersion();
   const settingsFile = path.join(dataDir, 'settings.json');
-  const settings = { libraryPath: null, current: null, ...readJson(settingsFile) };
+  const settings = { libraryPath: null, scriptsDir: null, current: null, ...readJson(settingsFile) };
+  // 外接硬碟沒接上時先用預設位置，但保留設定，下次接上後啟動即可恢復
+  const missing = settings.scriptsDir && !existsSync(settings.scriptsDir);
+  let scriptsDir = missing ? defaultScriptsDir : settings.scriptsDir ?? defaultScriptsDir;
   const clients = new Set(); // { ws, role, player? }
   const players = new Map(); // 玩家裝置的私密 id → { publicId, name, done }
   const pending = new Map(); // 轉送中的指令 id → { ws, clientId }
@@ -66,7 +70,7 @@ export function createApp({ scriptsDir, dataDir }) {
   let library = { bgm: [], sfx: [], manual: [] };
   let notes = null;
   let revision = 0; // 切換或更新劇本時增加，讓各畫面重新載入檔案
-  let cloud = { path: settings.libraryPath, loading: false, entries: [], error: null, suggestions: [], locals: {}, checkedAt: null };
+  let cloud = { path: settings.libraryPath, loading: false, entries: [], error: missing ? `找不到劇本存放位置 ${settings.scriptsDir}，這次先使用預設位置。接上磁碟後請重新啟動。` : null, suggestions: [], locals: {}, checkedAt: null };
   let job = null; // 下載中的劇本 { name, done, total, abort }
   let playback = null;
   let host = null; // 唯一負責發出聲音的播放頁面
@@ -128,7 +132,8 @@ export function createApp({ scriptsDir, dataDir }) {
   function rescan() {
     scanning = scanning.catch(() => {}).then(async () => {
       const before = JSON.stringify([scripts, settings.current, revision, library]);
-      const entries = await readdir(scriptsDir, { withFileTypes: true }).catch(() => []);
+      const entries = await readdir(scriptsDir, { withFileTypes: true }).catch(() => null);
+      if (!entries) return; // 磁碟暫時讀不到時維持現狀，不要誤換成其他劇本
       scripts = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name)
         .sort((a, b) => a.localeCompare(b, 'zh-Hant', { numeric: true }));
       if (!scripts.length) scripts = [DEFAULT_SCRIPT];
@@ -153,7 +158,7 @@ export function createApp({ scriptsDir, dataDir }) {
 
   // ---------- 劇本庫（只有筆電主機畫面能操作） ----------
   const sendCloud = () => send(host?.ws, {
-    t: 'cloud', ...cloud, job: job && { name: job.name, done: job.done, total: job.total },
+    t: 'cloud', ...cloud, scriptsDir, job: job && { name: job.name, moving: !!job.moving, done: job.done, total: job.total },
   });
 
   async function refreshCloud(keepError = false) {
@@ -196,7 +201,7 @@ export function createApp({ scriptsDir, dataDir }) {
 
   async function downloadScript(name) {
     if (job || !settings.libraryPath) return;
-    if (name === settings.current && (playback?.file || playback?.effects?.length)) {
+    if (name === settings.current && playing()) {
       cloud.error = '這個劇本正在播放，請先按「全部停止」再更新';
       return sendCloud();
     }
@@ -226,6 +231,53 @@ export function createApp({ scriptsDir, dataDir }) {
     }
     await rescan();
     broadcast(); // 檔名沒變、只有內容更新時，也要通知各畫面重新載入
+    await refreshCloud(true);
+  }
+
+  const playing = () => !!(playback?.file || playback?.effects?.length);
+
+  async function setScriptsDir(value) {
+    const typed = String(value ?? '').trim().replace(/^"(.*)"$/, '$1');
+    const target = typed ? dedicated(typed) : defaultScriptsDir;
+    const problem = job ? '請等下載完成後再更換位置'
+      : playing() ? '請先按「全部停止」再更換位置'
+        : typed && !path.isAbsolute(typed) ? '請貼上完整路徑，例如 D:\\'
+          : path.relative(scriptsDir, target) === '' ? '劇本已經存放在這個位置'
+            : overlaps(scriptsDir, target) ? '新位置不能在目前的劇本資料夾裡面，也不能包含它'
+              : settings.libraryPath && overlaps(settings.libraryPath, target) ? '不能和劇本庫使用同一個資料夾'
+                : null;
+    cloud.error = problem;
+    if (problem) return sendCloud();
+
+    const current = job = { name: null, moving: true, done: 0, total: 0 };
+    sendCloud();
+    try {
+      await rescan();
+      const names = scripts.filter((name) => existsSync(path.join(scriptsDir, name)));
+      current.total = names.length;
+      const leftover = await relocate({
+        from: scriptsDir, to: target, scripts: names,
+        onScript(name) {
+          current.done = names.indexOf(name) + 1;
+          current.name = name;
+          sendCloud();
+        },
+        commit() {
+          const before = settings.scriptsDir;
+          settings.scriptsDir = target === defaultScriptsDir ? null : target;
+          try { saveSettings(); } catch (error) { settings.scriptsDir = before; throw error; }
+          scriptsDir = target;
+        },
+      });
+      if (leftover.length) cloud.error = `已搬到新位置，但原本的檔案無法刪除，請手動刪除：${leftover.join('、')}`;
+      notes = null; // 讓 rescan 從新位置重新載入
+    } catch (error) {
+      console.error(error);
+      cloud.error = `更換位置失敗，劇本仍在原處：${error.code === 'ENOSPC' ? '新位置空間不足' : error.message}`;
+    } finally {
+      job = null;
+    }
+    await rescan();
     await refreshCloud(true);
   }
 
@@ -269,10 +321,12 @@ export function createApp({ scriptsDir, dataDir }) {
       deleteScript: () => deleteScript(m.name),
       refreshCloud: async () => { await rescan(); await refreshCloud(); },
       setLibraryPath: () => setLibraryPath(m.path),
+      setScriptsDir: () => setScriptsDir(m.path),
       download: () => downloadScript(m.name),
-      cancelDownload: () => job?.abort.abort(),
+      cancelDownload: () => job?.abort?.abort(),
     }[m.t];
     if (!run) return false;
+    if (job?.moving) return true; // 搬移期間不接受其他劇本操作
     Promise.resolve().then(run).catch((error) => {
       console.error(error);
       cloud.error = `操作失敗：${error.message}`;
@@ -462,6 +516,7 @@ export function createApp({ scriptsDir, dataDir }) {
     }
     if (m.t === 'note') {
       const reply = (ok, error) => send(client.ws, { t: 'ack', id: m.id, ok, error });
+      if (job?.moving) return reply(false, '劇本搬移中，請稍後再改註記');
       if (!library.bgm.includes(m.file)) return reply(false, '找不到這首音樂');
       try {
         notes.set(m.file, m.text);
@@ -522,7 +577,7 @@ export function createApp({ scriptsDir, dataDir }) {
       return server.address().port;
     },
     async close() {
-      job?.abort.abort();
+      job?.abort?.abort();
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();
       server.closeAllConnections();
