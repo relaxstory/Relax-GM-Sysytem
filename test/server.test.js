@@ -296,3 +296,23 @@ test('WebSocket 連不上時的備用連線：權限相同，關閉後會離線'
   assert.equal((await post({ session })).status, 410);
   await gm.until((m) => m.t === 'state' && m.players.some((p) => p.name === '備用' && !p.online));
 });
+
+test('同一個網路位址只有一位玩家時，提供一鍵接續', async () => {
+  const gm = open('gm', gmCookie());
+  await gm.ready;
+  const state = await gm.until((m) => m.t === 'state');
+  for (const p of state.players) gm.send({ t: 'removePlayer', player: p.id });
+  const [one, two, again] = [open('player'), open('player'), open('player')];
+  await Promise.all([one.ready, two.ready, again.ready]);
+  const ask = async (k) => {
+    again.send({ t: 'join', key: k.repeat(32), name: '' });
+    return (await again.until((m) => m.t === 'refused')).resume;
+  };
+  assert.equal(await ask('1'), undefined);
+  one.send({ t: 'join', key: '2'.repeat(32), name: '甲' });
+  await one.until((m) => m.joined);
+  assert.equal(await ask('3'), '甲');
+  two.send({ t: 'join', key: '4'.repeat(32), name: '乙' });
+  await two.until((m) => m.joined);
+  assert.equal(await ask('5'), undefined); // 分不出是誰就不猜
+});

@@ -390,14 +390,14 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
     const allowed = url.pathname === '/ws' && originHost === req.headers.host &&
       (role === 'player' || (role === 'gm' && isGm(req)) || (role === 'host' && isLocal(req)));
     if (!allowed) return reject();
-    wss.handleUpgrade(req, socket, head, (ws) => onConnect(ws, role));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnect(ws, role, req.socket.remoteAddress));
   });
 
   // 主機畫面在筆電本機開啟，不需要備用連線
   const polling = createPolling({ onConnect, allowed: (req, role) => role === 'player' || (role === 'gm' && isGm(req)) });
 
-  function onConnect(ws, role) {
-    const client = { ws, role };
+  function onConnect(ws, role, address) {
+    const client = { ws, role, address };
     clients.add(client);
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
@@ -489,7 +489,7 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
     if (m.t === 'join') {
       const name = typeof m.name === 'string' ? m.name.trim().slice(0, 12) : '';
       if (typeof m.key !== 'string' || !/^[0-9a-f]{32}$/.test(m.key)) return;
-      const refuse = (reason) => send(client.ws, { t: 'refused', reason });
+      const refuse = (reason, extra) => send(client.ws, { t: 'refused', reason, ...extra });
       let player = players.get(m.key);
       const same = name && [...players].find(([key, p]) => key !== m.key && p.name === name);
       if (same && connected(same[1].publicId)) return refuse('used');
@@ -499,13 +499,18 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
         players.delete(same[0]);
         players.set(m.key, player);
       } else if (!player) {
-        if (!name) return refuse('unknown');
+        if (!name) {
+          // 同一個網路位址只有一位玩家時，很可能就是他重新掃碼，讓他一鍵接續
+          const [found, ...others] = [...players.values()].filter((p) => p.address === client.address);
+          return refuse('unknown', found && !others.length ? { resume: found.name } : {});
+        }
         if (players.size >= MAX_PLAYERS) return refuse('full');
         player = { publicId: nextId++, name, done: false };
         players.set(m.key, player);
       }
       if (name) player.name = name;
       client.player = player;
+      player.address = client.address;
     } else if (m.t === 'done' && client.player) {
       client.player.done = !!m.value;
     } else return;

@@ -31,7 +31,12 @@ function join() {
   joining = true;
   connection.send({ t: 'join', key, name });
 }
-function showForm(message) {
+function showForm(message, resume) {
+  $('resume').hidden = !resume;
+  if (resume) {
+    $('resume').textContent = `我是「${resume}」，繼續`;
+    $('resume').onclick = () => submit(resume);
+  }
   joining = false;
   $('join').hidden = false;
   $('game').hidden = true;
@@ -53,6 +58,7 @@ const connection = connect('player', {
         timer = setTimeout(join, RETRY_MS);
         return;
       }
+      if (m.resume) return showForm('不是你嗎？請在上方輸入自己的名字', m.resume);
       return showForm({ used: '這個名字已經有人使用，請換一個名字', full: '人數已滿，請告訴主持人' }[m.reason] ?? HINT);
     }
     if (m.t !== 'player') return;
@@ -81,13 +87,14 @@ const connection = connect('player', {
 
 $('reload').onclick = () => location.reload();
 $('name').oninput = () => clearTimeout(timer);
-$('join').onsubmit = (event) => {
-  event.preventDefault();
-  if (!$('name').value.trim()) return;
-  name = $('name').value.trim();
+function submit(value) {
+  name = value.trim();
+  if (!name) return;
+  $('name').value = name;
   retries = 0;
   $('join-hint').textContent = '加入中…';
   join();
-};
+}
+$('join').onsubmit = (event) => { event.preventDefault(); submit($('name').value); };
 $('done').onclick = () => connection.send({ t: 'done', value: true });
 $('undo').onclick = () => connection.send({ t: 'done', value: false });

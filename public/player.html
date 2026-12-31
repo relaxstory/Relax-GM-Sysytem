@@ -8,6 +8,7 @@
 <div id="offline" class="notice" hidden>連線中斷，正在重新連線…<br>請確認手機仍連著帶場用的 Wi-Fi <button id="reload">重新整理</button></div>
 <form id="join" hidden>
   <h1>加入遊戲</h1>
+  <button type="button" id="resume" class="big" hidden></button>
   <input id="name" maxlength="12" placeholder="角色或暱稱" autocomplete="off" required>
   <button class="big">加入</button>
   <p id="join-hint" class="hint" role="status"></p>
@@ -17,7 +18,7 @@
   <button id="done" class="big"></button>
   <p id="count"></p>
   <button id="undo">還沒讀完，取消回報</button>
-  <p class="hint">不小心關掉了？重新掃 QR Code，輸入相同的名字就能接續。</p>
+  <p class="hint">不小心關掉了？重新掃 QR Code 就能接續。</p>
 </main>
 <script type="module" src="/static/player.js"></script>
 </body>

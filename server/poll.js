@@ -89,7 +89,7 @@ export function createPolling({ allowed, onConnect }) {
         sessions.set(id, { socket, role: body.role });
         socket.on('close', () => sessions.delete(id));
         socket.gone = setTimeout(() => socket.close(), GONE_MS);
-        onConnect(socket, body.role);
+        onConnect(socket, body.role, req.socket.remoteAddress);
         return reply(res, 200, { session: id });
       }
       const session = sessions.get(body.session);
