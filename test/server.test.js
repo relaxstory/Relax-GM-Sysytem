@@ -165,13 +165,10 @@ test('劇本庫：只有主機能操作；下載後切換劇本，手冊跟著�
   await writeFile(path.join(cloudDir, '乙/manual/手冊.pdf'), 'script-b 第二版');
   host.send({ t: 'download', name: '乙' });
   await gm.until((m) => m.t === 'state' && m.script === '乙' && m.revision > state.revision);
-  host.send({ t: 'deleteScript', name: '乙' });
-  assert.match((await host.until((m) => m.t === 'cloud' && m.error)).error, /使用中/);
-  host.send({ t: 'useScript', name: '甲' });
-  await gm.until((m) => m.t === 'state' && m.script === '甲' && m.library.manual.length);
   gm.send({ t: 'deleteScript', name: '乙' });
   host.send({ t: 'deleteScript', name: '../cloud' });
-  host.send({ t: 'deleteScript', name: '乙' });
+  host.send({ t: 'deleteScript', name: '乙' }); // 使用中：先切換到別的劇本再刪除
+  await gm.until((m) => m.t === 'state' && m.script === '甲' && m.library.manual.length);
   await host.until((m) => m.t === 'cloud' && !m.loading && m.entries[0]?.status === 'none');
   assert.deepEqual((await gm.until((m) => m.t === 'state' && m.scripts.length === 1)).scripts, ['甲']);
   gm.ws.close();

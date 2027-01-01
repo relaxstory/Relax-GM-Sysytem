@@ -23,7 +23,9 @@ export function createLibrary($, send) {
     const warning = !entry || entry.status === 'empty' ? '劇本庫裡沒有這個劇本，刪除後無法復原。'
       : info?.unsaved !== 0 ? '筆電上有自己加入或修改過的檔案或註記，這些內容刪除後無法復原。'
         : '之後可以從劇本庫重新下載。';
-    if (await ask(`從這台筆電刪除「${name}」？${warning}劇本庫裡的檔案不受影響。`, { ok: '刪除' }) !== null) send({ t: 'deleteScript', name });
+    const next = state.scripts.find((s) => s !== name);
+    const current = name !== state.script ? '' : `這是使用中的劇本：會停止音樂、重置玩家的讀完狀態，${next ? `並切換到「${next}」` : '並換成空白的劇本'}。`;
+    if (await ask(`從這台筆電刪除「${name}」？${current}${warning}劇本庫裡的檔案不受影響。`, { ok: '刪除' }) !== null) send({ t: 'deleteScript', name });
   }
 
   function row(name) {
@@ -44,7 +46,7 @@ export function createLibrary($, send) {
     if (local) {
       const current = name === state.script;
       actions.push(el('button', { textContent: current ? '使用中' : '使用', className: current ? 'active' : '', disabled: current || !!cloud.job?.moving, onclick: () => use(name) }));
-      if (!current) actions.push(el('button', { textContent: '刪除', className: 'remove', disabled: !!cloud.job, onclick: () => discard(name) }));
+      actions.push(el('button', { textContent: '刪除', className: 'remove', disabled: !!cloud.job, onclick: () => discard(name) }));
     }
     const text = el('span', {}, name, el('small', { textContent: details.join('　') }));
     if (job) text.append(el('progress', { max: job.total || 1, value: job.done }));

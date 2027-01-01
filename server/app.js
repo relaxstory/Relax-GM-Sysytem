@@ -280,17 +280,23 @@ export function createApp({ scriptsDir: defaultScriptsDir, dataDir }) {
 
   async function deleteScript(name) {
     if (!scripts.includes(name)) return;
-    if (name === settings.current) cloud.error = '使用中的劇本不能刪除，請先切換到其他劇本';
-    else if (job) cloud.error = '下載完成後才能刪除劇本';
+    if (job) cloud.error = '下載完成後才能刪除劇本';
     else {
       cloud.error = null;
+      const current = name === settings.current;
+      if (current) {
+        // 先切換到別的劇本（沒有就建立預設的），等播放頁面放開檔案後再刪除
+        await useScript(scripts.find((s) => s !== name) ?? DEFAULT_SCRIPT);
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+      }
       try {
         await deleteLocal(scriptsDir, name);
       } catch (error) {
         console.error(error);
         cloud.error = `「${name}」無法完全刪除，請關閉正在使用這些檔案的程式後再試`;
       }
-      await rescan();
+      if (name === settings.current) await useScript(name); // 刪除的是唯一的預設劇本：重新建立空的
+      else await rescan();
       return refreshCloud(true);
     }
     sendCloud();
