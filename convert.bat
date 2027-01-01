@@ -7,10 +7,12 @@ set "PY=%ENVDIR%\Scripts\python.exe"
 
 if exist "%ENVDIR%\ready.txt" goto run
 
-py -3 -c "import sys; sys.exit(sys.version_info < (3, 11) or sys.maxsize < 2**32)" >nul 2>nul
-if errorlevel 1 goto nopython
+rem Only versions supported by the OCR packages, best first.
+set "PYV="
+for %%v in (3.14 3.13 3.12 3.11) do if not defined PYV py -%%v -c "import sys; sys.exit(sys.maxsize < 2**32)" >nul 2>nul && set "PYV=%%v"
+if not defined PYV goto nopython
 echo First run: installing the converter, internet connection required...
-py -3 -m venv "%ENVDIR%"
+py -%PYV% -m venv --clear "%ENVDIR%"
 if errorlevel 1 goto failed
 "%PY%" -m pip install --disable-pip-version-check -r "%~dp0tools\requirements.txt"
 if errorlevel 1 goto failed
@@ -21,7 +23,7 @@ echo ok> "%ENVDIR%\ready.txt"
 goto end
 
 :nopython
-echo Python 3.11 or newer (64-bit) was not found.
+echo Python 3.14 (64-bit) was not found. Version 3.15 is not supported yet.
 echo Please install it from https://www.python.org/downloads/windows/ and run this file again.
 goto end
 
